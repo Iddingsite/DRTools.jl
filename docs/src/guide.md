@@ -98,7 +98,8 @@ overwrites. Copy them if they must survive that call. The exception is `v0 = l.u
 workspace's own Ritz vector is safe.
 
 On the CPU, the in-place functions allocate nothing once compiled, provided the residual itself does not allocate,
-and their return types are inferred. The test suite checks both for a single array and for a heterogeneous tuple of
+and their return types are inferred. This holds from Julia 1.11 on. Julia 1.10 (LTS) keeps a few small temporaries,
+a few kB per call, which is negligible next to a solve. The test suite checks both for a single array and for a heterogeneous tuple of
 fields with a mask, in Float64 and Float32. To keep it that way:
 
 - the pointwise operations (colouring, extraction, masks) are plain loops on the CPU and one generic

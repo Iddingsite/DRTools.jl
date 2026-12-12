@@ -62,8 +62,8 @@ l    = λmax_lanczos(residual!, R, V, args...; mask, D=pc.D, k=5, v0=l.u, bound=
 ## Functions
 
 Each function has an in-place form (`diagonal_preconditioner!`, `probe!`, `λmax_gershgorin!`, `λmax_lanczos!`) that
-works in a preallocated `ProbeWorkspace` or `LanczosWorkspace`. On the CPU, the in-place forms do not allocate and are
-type-stable, which suits repeated calls inside a DR loop:
+works in a preallocated `ProbeWorkspace` or `LanczosWorkspace`. On the CPU, the in-place forms do not allocate (from
+Julia 1.11; a few kB per call on 1.10) and are type-stable, which suits repeated calls inside a DR loop:
 
 ```julia
 ws = ProbeWorkspace(R, x); lw = LanczosWorkspace(R, x; k=20)      # once
