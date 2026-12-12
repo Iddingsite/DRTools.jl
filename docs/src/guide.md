@@ -132,3 +132,33 @@ end
 ```
 
 For residuals written as `R = b - A x` (`s = -1`), the update is the familiar `∂x∂τ = β ∂x∂τ + R/P`.
+
+## Iteration parameters: λmin-based damping and AR-DR
+
+[`DRParams`](@ref) holds the iteration parameters α, β of one block of unknowns and updates them during the
+iterations, either from a Rayleigh-quotient estimate of λmin (damping `c = c_fact 2√λmin`) or by AR-DR, a momentum
+ramp with adaptive restart that needs λmax only:
+
+```julia
+p  = DRParams(eltype(R); s=pc.s, c_fact=0.9, 𝐶=0.99, nout=100)   # ardr=true, nrestart=10: AR-DR
+set_λmax!(p, l.λmax)                                             # Δτ, α, β; again after every new λmax
+R0 = map(similar, R)                                             # snapshot of the residual (λmin only)
+for iter in 1:itmax
+    residual!(R, x, args...)
+    update_dr_parameters!(p, R, R0, ∂x∂τ, pc.P, iter; mask)    # after the residual, before the update
+    dr_update!(x, ∂x∂τ, R, pc.P, p; mask)                       # ∂x∂τ = β ∂x∂τ - s R/P, x += α ∂x∂τ
+end
+```
+
+- `update_dr_parameters!` must be called after the residual of iteration `iter` and before the update of `∂x∂τ`:
+  the last increment is then `α ∂x∂τ`, and λmin needs no division by β (which vanishes at an AR-DR restart).
+- The residual is copied into `R0` only at the iteration before each λmin estimate, i.e. once every `nout`
+  iterations. Call [`invalidate!`](@ref) after anything other than the update of `x` that changes the residual
+  between two iterations (an outer Powell-Hestenes pressure update, a new preconditioner, ...): the next estimate
+  then waits for a fresh residual difference. [`set_λmax!`](@ref) invalidates too.
+- One `DRParams` per block of unknowns (e.g. velocity and fluid pressure), each with its own λmax and λmin.
+- `dr_update!` is optional: the update is usually fused into the solver's own kernels, with `p.α`, `p.β`.
+- `T` (here `eltype(R)`) is the precision of the parameters: `Float32` on devices without Float64.
+
+The cost is two reductions every `nout` iterations for λmin, one every `nrestart` iterations for AR-DR. On the CPU
+nothing allocates; on GPUs, the reductions need a small device buffer, as for the estimators.

@@ -60,9 +60,27 @@ stable without pivoting. Both run on preallocated vectors, without allocation.
 The start vector is a reproducible pseudo-random vector. It comes from a counter-based hash of the grid index, so it
 can be generated on any device without a host transfer.
 
+## λmin and AR-DR
+
+The damped scheme `∂u∂τ ← β ∂u∂τ - s P⁻¹R`, `u ← u + α ∂u∂τ` (GMD 2026, Eqs. 16-17) needs λmax for the pseudo-time
+step and λmin for the damping. λmin comes from the Rayleigh quotient of the last increment `Δu = α ∂u∂τ` (Eq. 21):
+
+    λmin ≈ |Δuᵀ(R - R0)| / (Δuᵀ P Δu) = |∂u∂τᵀ(R - R0)| / (α ∂u∂τᵀ P ∂u∂τ),
+
+since `R - R0 = s A Δu`. Late in the iterations the increment is dominated by the slowest mode, and the quotient
+converges to λmin from above. It is evaluated after the residual and before the update of `∂u∂τ`, which then still
+holds the increment's direction.
+
+AR-DR (adaptive-restart dynamic relaxation) replaces the damping by the momentum ramp `β_k = (k-1)/(k+2)`, `k` the
+number of iterations since the last restart, with the step `α_k = Δτ²(1 + β_k)/2` at the stability limit for this
+momentum. The iteration restarts (`k = 1`, `β = 0`) when the momentum no longer points along the descent direction,
+`-s Rᵀ ∂u∂τ < 0` (O'Donoghue and Candès, 2015). It needs λmax only.
+
 ## References
 
 - Y. Zhou, R.-C. Li (2011), Bounding the spectrum of large Hermitian matrices, *Linear Algebra Appl.* 435, 480–493.
 - T. F. Coleman, J. J. Moré (1983), Estimation of sparse Jacobian matrices and graph coloring problems,
   *SIAM J. Numer. Anal.* 20, 187–209.
+- B. O'Donoghue, E. Candès (2015), Adaptive restart for accelerated gradient schemes, *Found. Comput. Math.* 15,
+  715–732.
 - Dynamic relaxation with automatic parameters: [GMD 19, 5343 (2026)](https://gmd.copernicus.org/articles/19/5343/2026/).

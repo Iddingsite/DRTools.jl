@@ -1,6 +1,6 @@
 name = "DRTools"
 uuid = "c2778373-d352-4825-9be9-4e13c61f0902"
-version = "0.1.0"
+version = "0.2.0"
 authors = ["tduretz"]
 
 [deps]

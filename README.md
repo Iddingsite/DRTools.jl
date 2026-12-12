@@ -59,6 +59,22 @@ l    = λmax_lanczos(residual!, R, V, args...; mask, D=pc.D, k=20)              
 l    = λmax_lanczos(residual!, R, V, args...; mask, D=pc.D, k=5, v0=l.u, bound=:sharp)   # warm restart
 ```
 
+## DR iteration parameters
+
+`DRParams` holds the parameters α, β of the damped DR scheme and updates them during the iterations: damping from a
+Rayleigh-quotient estimate of λmin, or AR-DR (adaptive-restart momentum, λmax only). Allocation-free, type-stable,
+any backend and precision:
+
+```julia
+p = DRParams(Float64; s=pc.s, nout=100)          # ardr=true: AR-DR
+set_λmax!(p, l.λmax)
+for iter in 1:itmax
+    residual!(R, x, args...)
+    update_dr_parameters!(p, R, R0, ∂x∂τ, pc.P, iter)   # λmin every nout iterations, or AR-DR
+    dr_update!(x, ∂x∂τ, R, pc.P, p)                     # ∂x∂τ = β ∂x∂τ - s R/P, x += α ∂x∂τ
+end
+```
+
 ## Functions
 
 Each function has an in-place form (`diagonal_preconditioner!`, `probe!`, `λmax_gershgorin!`, `λmax_lanczos!`) that
@@ -77,6 +93,7 @@ l  = λmax_lanczos!(lw, residual!, R, x, args...; mask, D=pc.D, k=5, v0=l.u, bou
 | `probe` | diagonal `D` and absolute row sums `G = Σ_j abs(A_ij)` | `nfields · period^d + 2`, `period ≥ 2w + 1` |
 | `λmax_gershgorin` | `max_i G_i / abs(A_ii)`, an upper bound of λmax(D⁻¹A) | as `probe` |
 | `λmax_lanczos` | Ritz value `θ` (lower bound), upper estimates `θ + abs(β_k)` and `θ + abs(β_k z_k)`, Ritz vector `u` | `k + 2` |
+| `update_dr_parameters!` | DR parameters α, β of a `DRParams`: λmin by Rayleigh quotient (damping), or AR-DR | 2 reductions per `nout` (AR-DR: 1 per `nrestart`) |
 
 `w` is the half-width of the stencil, in grid indices. The default `period = 3` is exact for the diagonal when
 `w ≤ 2` and for the row sums when `w = 1`. A too small period is not detected and can make the Gershgorin value fall

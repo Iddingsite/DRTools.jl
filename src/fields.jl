@@ -47,6 +47,24 @@ function _maxratio_cpu(G, D)
     return r
 end
 
+"Σ over the entries of f(x₁[I], x₂[I], ...), the entries with m[I] == 0 skipped (m = nothing: none)."
+_mapsum(f::F, m, xs::Vararg{AbstractArray,N}) where {F,N} =
+    isgpu(first(xs)) ? _mapsum_gpu(f, m, xs...) : _mapsum_cpu(f, m, xs...)
+_mapsum_gpu(f::F, ::Nothing, xs::Vararg{AbstractArray,N}) where {F,N} = mapreduce(f, +, xs...)
+_mapsum_gpu(f::F, m, xs::Vararg{AbstractArray,N}) where {F,N} =
+    mapreduce((mi, x...) -> (v = f(x...); ifelse(iszero(mi), zero(v), v)), +, m, xs...)
+@inline _keep(::Nothing, I, v) = v
+@inline _keep(m, I, v) = @inbounds ifelse(iszero(m[I]), zero(v), v)
+function _mapsum_cpu(f::F, m, xs::Vararg{AbstractArray,N}) where {F,N}
+    s = zero(promote_type(map(eltype, xs)...))
+    @inbounds @simd for I in eachindex(xs...)
+        s += _keep(m, I, f(map(x -> x[I], xs)...))
+    end
+    return s
+end
+"Σ over the components (masks ms) and entries of f(x₁, x₂, ...) for fields xs (tuples of components)."
+fmapsum(f::F, ms::Tuple, xs::Vararg{Tuple,N}) where {F,N} = sum(map((m, c...) -> _mapsum(f, m, c...), ms, xs...))
+
 "Inner product of two fields."
 fdot(a::Tuple, b::Tuple) = sum(map(_dot, a, b))
 fnorm(a::Tuple) = sqrt(fdot(a, a))
