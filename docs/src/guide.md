@@ -162,3 +162,38 @@ end
 
 The cost is two reductions every `nout` iterations for λmin, one every `nrestart` iterations for AR-DR. On the CPU
 nothing allocates; on GPUs, the reductions need a small device buffer, as for the estimators.
+
+### Outer loops (Powell-Hestenes, nonlinear problems)
+
+When an outer iteration changes the residual between two DR iterations, a residual difference across it no longer
+measures `A Δu`. Call [`invalidate!`](@ref) after the outer update; the λmin estimate then waits for the next
+snapshot. A Powell-Hestenes (augmented Lagrangian) Stokes solver:
+
+```julia
+p = DRParams(; s=pc.s, nout=20); set_λmax!(p, l.λmax)
+iter = 0
+for itPH in 1:itPH_max
+    for _ in 1:itmax                                    # inexact velocity solve
+        iter += 1
+        residual!(R, V, args...)                        # momentum, with the penalty term -∇(γ Rp)
+        update_dr_parameters!(p, R, R0, ∂V∂τ, pc.P, iter)
+        dr_update!(V, ∂V∂τ, R, pc.P, p)
+        mod(iter, p.nout) == 0 && converged(R) && break
+    end
+    Pt .+= γ .* Rp                                      # pressure update
+    invalidate!(p)                                      # the residual changed with Pt
+end
+```
+
+For a nonlinear residual, re-estimate the preconditioner and λmax every few `nout` iterations (warm-restarted
+Lanczos) and pass λmax to [`set_λmax!`](@ref), which also invalidates the snapshot. Several blocks of unknowns
+(e.g. velocity and fluid pressure) take one `DRParams` each.
+
+### λ-based damping or AR-DR?
+
+- λ-based damping is the scheme of the GMD article. With `c_fact ≈ 0.5–1` and `nout = 10–100` it converges in
+  `O(n)` iterations on linear problems. The Rayleigh quotient follows the slowest mode once the high-frequency
+  content is damped; with very short solves (a few hundred iterations), it can over-estimate λmin and over-damp.
+- AR-DR needs no λmin. It is the more robust choice when λmin is poorly estimated (strongly nonlinear problems,
+  short inexact solves inside an outer loop). Test the restart often: `nrestart = 1–10`. Rare tests
+  (`nrestart ≳ 20`) let the momentum run against the residual and can stall or diverge.

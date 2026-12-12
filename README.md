@@ -61,19 +61,30 @@ l    = λmax_lanczos(residual!, R, V, args...; mask, D=pc.D, k=5, v0=l.u, bound=
 
 ## DR iteration parameters
 
-`DRParams` holds the parameters α, β of the damped DR scheme and updates them during the iterations: damping from a
-Rayleigh-quotient estimate of λmin, or AR-DR (adaptive-restart momentum, λmax only). Allocation-free, type-stable,
-any backend and precision:
+`DRParams` holds the parameters α, β of the damped DR scheme ([GMD 2026](https://gmd.copernicus.org/articles/19/5343/2026/),
+Eqs. 16-21) and updates them during the iterations, in one of two modes:
+
+- **λ-based damping**: `c = c_fact 2√λmin`, λmin from the Rayleigh quotient of the last increment, every `nout`
+  iterations (two reductions; the residual is copied once every `nout` iterations);
+- **AR-DR** (`ardr = true`): momentum ramp `β_k = (k-1)/(k+2)` with adaptive restart, tested every `nrestart`
+  iterations (one reduction). Needs λmax only.
+
+Allocation-free on the CPU, type-stable, any backend, Float32 or Float64:
 
 ```julia
-p = DRParams(Float64; s=pc.s, nout=100)          # ardr=true: AR-DR
-set_λmax!(p, l.λmax)
+p  = DRParams(eltype(R); s=pc.s, nout=100)          # DRParams(...; ardr=true, nrestart=5): AR-DR
+R0 = map(similar, R)                                # residual snapshot (λmin only)
+set_λmax!(p, l.λmax)                                # again after every new λmax estimate
 for iter in 1:itmax
     residual!(R, x, args...)
-    update_dr_parameters!(p, R, R0, ∂x∂τ, pc.P, iter)   # λmin every nout iterations, or AR-DR
+    update_dr_parameters!(p, R, R0, ∂x∂τ, pc.P, iter)   # after the residual, before the update
     dr_update!(x, ∂x∂τ, R, pc.P, p)                     # ∂x∂τ = β ∂x∂τ - s R/P, x += α ∂x∂τ
 end
+invalidate!(p)    # after an outer update that changes R (e.g. a Powell-Hestenes pressure update)
 ```
+
+See the [user guide](https://tduretz.github.io/DRTools.jl/dev/guide/) for outer loops, several blocks of unknowns
+and the choice between the two modes.
 
 ## Functions
 

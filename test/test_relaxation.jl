@@ -92,6 +92,87 @@ end
         end
     end
 
+    @testset "snapshot, invalidation, restart bookkeeping" begin
+        n  = 10
+        R, R0, d, P = rand(n), zeros(n), rand(n), fill(2.0, n)
+        p  = DRParams(; nout=5); set_λmax!(p, 2)
+        @test !update_dr_parameters!(p, R, R0, d, P, 3) && p.snap == -1 && all(iszero, R0)   # nothing to do
+        @test !update_dr_parameters!(p, R, R0, d, P, 4) && p.snap == 4 && R0 == R            # snapshot before a check
+        R .+= 1
+        @test update_dr_parameters!(p, R, R0, d, P, 5) && p.λmin > 0 && p.c > 0              # check: new λmin
+        λ = p.λmin
+        update_dr_parameters!(p, R, R0, d, P, 9); invalidate!(p)                              # snapshot discarded
+        @test !update_dr_parameters!(p, R, R0, d, P, 10) && p.λmin == λ
+        update_dr_parameters!(p, R, R0, d, P, 14); set_λmax!(p, 3)                            # new λmax: discarded too
+        @test !update_dr_parameters!(p, R, R0, d, P, 15) && p.λmin == λ
+        q  = DRParams(; nout=1); set_λmax!(q, 2)                                              # nout = 1: every iteration
+        update_dr_parameters!(q, R, R0, d, P, 1)
+        @test update_dr_parameters!(q, R .+ 1, R0, d, P, 2)
+        # AR-DR: ramp, restart when -s Rᵀ∂u∂τ < 0 (tested every nrestart iterations), reset
+        a  = DRParams(; ardr=true, nrestart=3, s=-1); set_λmax!(a, 2)
+        for it in 1:5; update_dr_parameters!(a, d, R0, d, P, it); end                       # Rᵀ∂u∂τ > 0: no restart
+        @test a.k == 5 && a.β ≈ 4 / 7
+        update_dr_parameters!(a, .-d, R0, d, P, 6)                                           # momentum against R
+        @test a.k == 1 && a.β == 0
+        update_dr_parameters!(a, .-d, R0, d, P, 7)                                           # not a test iteration
+        @test a.k == 2
+        reset_ardr!(a)
+        @test a.k == 0 && a.β == 0
+    end
+
+    @testset "sign convention: s = ±1 give the same iterates" begin
+        n, h = 50, 1 / 51
+        f = ones(n)
+        resm!(R, x, f, h) = (residual_3pt!(R, x, f, h); R .*= -1; nothing)                   # R = f - A x
+        sol = map(((residual_3pt!, 1), (resm!, -1))) do (res!, s)
+            x, R, R0, d = zeros(n), zeros(n), zeros(n), zeros(n)
+            pc = diagonal_preconditioner(res!, R, x, f, h)
+            @test pc.s == s
+            p = DRParams(; s=pc.s, nout=10); set_λmax!(p, 2)
+            it = dr_solve!(res!, R, R0, x, d, pc.P, p, f, h; tol=1e-8, itmax=10_000)
+            (; it, x)
+        end
+        @test sol[1].it == sol[2].it && sol[1].x ≈ sol[2].x
+    end
+
+    @testset "dr_update! with a mask" begin
+        u, d, R, P = zeros(6), ones(6), fill(2.0, 6), fill(2.0, 6)
+        m  = [0, 1, 1, 1, 1, 0]
+        p  = DRParams(; s=-1); set_λmax!(p, 2)                                             # β = 1, α = Δτ²
+        dr_update!(u, d, R, P, p; mask=m)
+        @test d[[1, 6]] == [0, 0] && all(d[2:5] .≈ 2) && u[[1, 6]] == [0, 0] && all(u[2:5] .≈ 2p.α)
+    end
+
+    @testset "Powell-Hestenes outer loop (2D Stokes prototype): invalidate! after each pressure update" begin
+        R, x, args, _ = setup_stokes2D(16)
+        Pt, ηc, ηv, ηb, γ, Δx, Δy, comp, w = args
+        Vx, Vy = parent(x[1]), parent(x[2])
+        ncx, ncy = size(Pt)
+        Vx .= LinRange(-0.5, 0.5, ncx + 1) .* ones(1, ncy + 2)
+        Vy .= .-ones(ncx + 2) .* LinRange(-0.5, 0.5, ncy + 1)'
+        foreach(c -> fill!(c, 0), x)
+        R0, d = map(similar, R), map(c -> zeros(size(c)), R)
+        pc = diagonal_preconditioner(residual_stokes2D!, R, x, args...; base=:zero)
+        l  = λmax_lanczos(residual_stokes2D!, R, x, args...; D=pc.D, k=30, base=:zero)
+        p  = DRParams(; s=pc.s, nout=20); set_λmax!(p, l.λmax)
+        iter, ePt, rV = 0, 1.0, 1.0
+        for itPH in 1:50
+            for _ in 1:2000                                                                   # inexact velocity solve
+                iter += 1
+                residual_stokes2D!(R, x, args...)
+                update_dr_parameters!(p, R, R0, d, pc.P, iter)
+                dr_update!(x, d, R, pc.P, p)
+                mod(iter, p.nout) == 0 && fnorm2(R) < 1e-3 * fnorm2(w.Rp) * maximum(γ) && break
+            end
+            rV = fnorm2(R)                       # PH residual = true residual once the pressure is updated
+            Pt .+= γ .* w.Rp                                                                  # pressure update
+            invalidate!(p)                                                                    # R changed with Pt
+            ePt = norm(w.Rp) / sqrt(length(Pt))
+            ePt < 1e-8 && break
+        end
+        @test ePt < 1e-8 && rV < 1e-6
+    end
+
     @testset "no allocation, type stability ($T)" for T in (Float64, Float32)
         n  = 20
         x  = (rand(T, n, n), view(rand(T, n + 2), 2:n+1))                            # heterogeneous tuple
