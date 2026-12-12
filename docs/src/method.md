@@ -1,0 +1,68 @@
+# Method
+
+In this section, `A` is the Jacobian of the residual, `D = diag(A)` and `P = |D|` is the Jacobi preconditioner. A DR
+scheme iterates on the preconditioned system. Its stability limit is `Δτ < 2/√λmax(P⁻¹A)`, and its optimal damping
+depends on `λmin(P⁻¹A)`. `P⁻¹A` is similar to the symmetric `P^{-1/2} A P^{-1/2}` when `A` is symmetric, so its
+eigenvalues are real. `D⁻¹A` is the same operator for `R = A x - b` and `R = b - A x`.
+
+## Colour probing
+
+For an affine residual, `A e = (R(x₀ + h e) - R(x₀))/h` exactly, for any state `x₀` and step `h`. Let `e_c` be the
+sum of the unit vectors of colour `c` (every `period`-th unknown in each direction, one component at a time). Then
+`A e_c` contains, in row `i`, the sum of `A_ij` over the unknowns `j` of colour `c`:
+
+- if `i` has colour `c` and no other unknown of colour `c` lies in its stencil, `(A e_c)_i = A_ii`. This holds for
+  `period ≥ w + 1`;
+- if no two unknowns of colour `c` lie in the stencil of row `i`, `|(A e_c)_i|` is one entry `|A_ij|`. Summing over
+  the colours gives `G_i = Σ_j |A_ij|` for `period ≥ 2w + 1`.
+
+The colouring is a structured, distance-1 (diagonal) or distance-2 (row sums) colouring of the grid. Its cost depends
+only on the stencil, not on the grid size: `period^d` evaluations per field.
+
+## Gershgorin bound
+
+All eigenvalues of `P⁻¹A` lie in the union of the Gershgorin discs of its rows, centred at `A_ii/|A_ii| = ±1` with
+radii `Σ_{j≠i} |A_ij|/|A_ii|`. Hence
+
+```math
+\lambda_{\max}(P^{-1}A) \le \max_i \frac{\sum_j |A_{ij}|}{|A_{ii}|}.
+```
+
+This bound holds for non-symmetric operators as well. It is sharp (up to `O(h²)`) for diagonally dominant stencils
+with zero row sums, such as Laplacians with constant or variable coefficients, where it equals 2. It is loose for
+strongly coupled systems: 3–4 for staggered Stokes with a penalty term, about 3× λmax for the collocated SBP-SAT
+Stokes operator.
+
+## Lanczos
+
+`λmax_lanczos` runs `k` Lanczos steps on `B = s P^{-1/2} A P^{-1/2}` (`s` makes `B` positive). Products with `A` are
+matrix-free: `A v = (R(x₀ + h v) - R(x₀))/h`, one residual evaluation per step. The tridiagonal matrix `T_k`
+(coefficients `α_j`, `β_j`) is solved on the host. Its largest eigenvalue, the Ritz value `θ`, increases towards
+λmax and is a lower bound. Two upper estimates are returned:
+
+- `bound_safe = θ + |β_k|`: the norm of the remainder of the Krylov factorisation. It is an upper bound in practice
+  (Zhou & Li, 2011) and the safe choice after a cold start.
+- `bound_sharp = θ + |β_k z_k| = θ + ‖B u - θ u‖`, with `z_k` the last entry of the eigenvector of `T_k` and `u` the
+  Ritz vector. Some eigenvalue lies within this distance of `θ`. It bounds λmax once `θ` has converged to it, for
+  example after a warm restart from the previous Ritz vector (`v0 = l.u`).
+
+Lanczos converges fastest when the top of the spectrum is well separated. For Laplacians, the gap at the top is
+`O(h²)`, and `k = 20` gives `θ` within 0.1–0.5 % of λmax. Ghost copies of converged Ritz values appear in long runs
+without reorthogonalisation. They do not affect `θ`; `reorthogonalize = true` removes them, at the cost of storing
+the Lanczos vectors. With `k` equal to the number of unknowns and reorthogonalisation, Lanczos returns the full
+spectrum, so `θmin` also equals λmin.
+
+The extreme eigenvalues of the tridiagonal matrix are computed by Sturm-sequence bisection, to machine precision.
+The eigenvector of the largest, needed for `bound_sharp` and the Ritz vector, comes from three steps of inverse
+iteration on `σI - T_k`, with `σ` just above `θ`. That matrix is positive definite, so its LDLᵀ factorisation is
+stable without pivoting. Both run on preallocated vectors, without allocation.
+
+The start vector is a reproducible pseudo-random vector. It comes from a counter-based hash of the grid index, so it
+can be generated on any device without a host transfer.
+
+## References
+
+- Y. Zhou, R.-C. Li (2011), Bounding the spectrum of large Hermitian matrices, *Linear Algebra Appl.* 435, 480–493.
+- T. F. Coleman, J. J. Moré (1983), Estimation of sparse Jacobian matrices and graph coloring problems,
+  *SIAM J. Numer. Anal.* 20, 187–209.
+- Dynamic relaxation with automatic parameters: [GMD 19, 5343 (2026)](https://gmd.copernicus.org/articles/19/5343/2026/).

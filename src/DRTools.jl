@@ -1,0 +1,37 @@
+"""
+    DRTools
+
+Tools for dynamic relaxation (DR) solvers: matrix-free estimates of the extreme eigenvalues of the (preconditioned)
+operator, from nothing but the residual function.
+
+The residual is any function `residual!(R, x, args...)` that writes `R = A x - b` (or `b - A x`: the sign is detected)
+in place. `x` and `R` are arrays or tuples of arrays (one per field, e.g. `(Vx, Vy, Vz)`) with the same structure and
+sizes: row `I` of component `c` of `R` is the equation of unknown `I` of component `c` of `x`. Fixed entries
+(Dirichlet nodes) are excluded with a `mask` (same structure, nonzero = unknown). All operations are broadcasts,
+reductions or KernelAbstractions kernels, so `x` and `R` may live on any backend (CPU, CUDA, Metal, ...), views
+included.
+
+- [`probe`](@ref): diagonal and absolute row sums of the Jacobian by colour probing
+- [`diagonal_preconditioner`](@ref): Jacobi preconditioner |diag(A)| by (cheaper) colour probing
+- [`λmax_gershgorin`](@ref): Gershgorin bound of λmax of D⁻¹A from probing
+- [`λmax_lanczos`](@ref): λmax of D⁻¹A by Lanczos iterations (matrix-free, symmetric operators)
+
+Each has an in-place form (`probe!`, `diagonal_preconditioner!`, `λmax_gershgorin!`, `λmax_lanczos!`) that works in a
+preallocated workspace ([`ProbeWorkspace`](@ref), [`LanczosWorkspace`](@ref)) and does not allocate on the CPU (on
+GPUs: only the small device buffers of the reductions), for repeated calls inside a solver.
+"""
+module DRTools
+
+using KernelAbstractions, LinearAlgebra
+import KernelAbstractions as KA
+
+include("fields.jl")
+include("kernels.jl")
+include("tridiagonal.jl")
+include("probing.jl")
+include("lanczos.jl")
+
+export probe, diagonal_preconditioner, λmax_gershgorin, λmax_lanczos
+export ProbeWorkspace, LanczosWorkspace, probe!, diagonal_preconditioner!, λmax_gershgorin!, λmax_lanczos!
+
+end

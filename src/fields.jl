@@ -1,0 +1,74 @@
+# Generic "fields": an array or a tuple of arrays, handled internally as a tuple of components. Components may have
+# different types and sizes, so they are never indexed with a runtime integer (type-unstable on heterogeneous tuples):
+# every loop over components is a `map` over tuples (unrolled at compile time, no allocation).
+
+comps(x::AbstractArray) = (x,)
+comps(x::Tuple) = x
+"Back to the user's structure: an array if `like` is an array, a tuple otherwise."
+restructure(::AbstractArray, t::Tuple) = t[1]
+restructure(::Tuple, t::Tuple) = t
+
+"Apply `f` to the components of the tuples `ts` (in step), for its side effects."
+tforeach(f::F, ts::Tuple...) where {F} = (map((c...) -> (f(c...); nothing), ts...); nothing)
+
+"Masks as a tuple of components (`nothing`: every entry is an unknown)."
+masks(::Nothing, xs::Tuple) = map(_ -> nothing, xs)
+function masks(m, xs::Tuple)
+    mc = comps(m)
+    length(mc) == length(xs) || throw(ArgumentError("mask: $(length(mc)) components for $(length(xs)) fields"))
+    return mc
+end
+
+"Zero-initialised copies of the structure of `t` (workspaces: rows a residual never writes stay finite)."
+fsimilar(t::Tuple) = map(c -> fill!(similar(c), zero(eltype(c))), t)
+fcopy!(a::Tuple, b::Tuple) = (tforeach(copyto!, a, b); a)
+fzero!(t::Tuple) = (tforeach(c -> fill!(c, zero(eltype(c))), t); t)
+
+isgpu(A) = !(KA.get_backend(A) isa KA.CPU)
+
+"Inner product: a SIMD loop on the CPU (no allocation), a fused reduction on GPUs (a small device buffer)."
+_dot(a::AbstractArray, b::AbstractArray) = isgpu(a) ? mapreduce(*, +, a, b) : _dot_cpu(a, b)
+function _dot_cpu(a, b)
+    s = zero(promote_type(eltype(a), eltype(b)))
+    @inbounds @simd for I in eachindex(a, b)
+        s += a[I] * b[I]
+    end
+    return s
+end
+"max_I |g| / |d| over the entries with d ≠ 0 (Gershgorin ratios)."
+_maxratio(G::AbstractArray, D::AbstractArray) =
+    isgpu(G) ? mapreduce((g, d) -> iszero(d) ? zero(g) : g / abs(d), max, G, D) : _maxratio_cpu(G, D)
+function _maxratio_cpu(G, D)
+    r = zero(eltype(G))
+    @inbounds for I in eachindex(G, D)
+        d = D[I]
+        iszero(d) || (r = max(r, G[I] / abs(d)))
+    end
+    return r
+end
+
+"Inner product of two fields."
+fdot(a::Tuple, b::Tuple) = sum(map(_dot, a, b))
+fnorm(a::Tuple) = sqrt(fdot(a, a))
+"Maximum over the components of `mapreduce(f, max, c)` (single-array reductions: no allocation on the CPU)."
+fmax(f::F, t::Tuple) where {F} = maximum(map(c -> mapreduce(f, max, c), t))
+
+synchronize(t::Tuple) = KA.synchronize(KA.get_backend(first(t)))
+
+"Common real type of the components."
+realtype(t::Tuple) = promote_type(map(c -> real(eltype(c)), t)...)
+
+function check_fields(R::Tuple, x::Tuple)
+    length(R) == length(x) || throw(ArgumentError("R has $(length(R)) components, x has $(length(x))"))
+    tforeach(R, x) do Rc, xc
+        size(Rc) == size(xc) || throw(DimensionMismatch("size(R) = $(size(Rc)) ≠ size(x) = $(size(xc))"))
+    end
+end
+
+"Workspace fields `ws` match the fields `t` (component sizes)."
+function check_workspace(ws::Tuple, t::Tuple, name)
+    length(ws) == length(t) || throw(ArgumentError("$name: workspace for $(length(ws)) fields, got $(length(t))"))
+    tforeach(ws, t) do w, c
+        size(w) == size(c) || throw(DimensionMismatch("$name: workspace size $(size(w)) ≠ field size $(size(c))"))
+    end
+end

@@ -1,0 +1,116 @@
+# DRTools.jl
+
+[![Docs (dev)](https://img.shields.io/badge/docs-dev-blue.svg)](https://tduretz.github.io/DRTools.jl/dev/)
+[![CI](https://github.com/tduretz/DRTools.jl/actions/workflows/CI.yml/badge.svg)](https://github.com/tduretz/DRTools.jl/actions/workflows/CI.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
+Tools for dynamic relaxation (DR) solvers. They compute the Jacobi preconditioner and the largest eigenvalue of the
+preconditioned operator from the residual function alone: no assembled matrix and no hand-derived stencil
+coefficients. These quantities set the DR iteration parameters, for example the pseudo-time step
+`Δτ = 2/√λmax`.
+
+- **Generic.** The residual is any function `residual!(R, x, args...)`. The unknowns can be one array or a tuple of
+  fields of different sizes (staggered grids), views into ghost-padded arrays, with masked Dirichlet entries.
+- **Any backend, any precision.** The code uses broadcasts, reductions and KernelAbstractions kernels. The same call
+  runs on CPU, CUDA, AMDGPU and Metal arrays, in Float32 or Float64. The backend and the precision come from the
+  arrays; there is no global setting.
+- **Several estimators.** The Jacobi preconditioner and the Gershgorin bound come from colour probing. The Lanczos
+  iteration gives a sharper estimate of λmax and supports warm restarts.
+
+## Installation
+
+```julia
+using Pkg
+Pkg.add(url="https://github.com/tduretz/DRTools.jl")
+```
+
+## Quick start
+
+```julia
+using DRTools
+
+# -u'' = 1 on (0, 1), u(0) = u(1) = 0: 3-point stencil on the n interior nodes, R = A x - b
+function residual!(R, x, b, h)
+    R .= (2 .* x .- b .* h^2) ./ h^2
+    @views R[2:end]   .-= x[1:end-1] ./ h^2
+    @views R[1:end-1] .-= x[2:end]   ./ h^2
+    return nothing
+end
+
+n = 100
+h = 1 / (n + 1)
+x, R, b = zeros(n), zeros(n), ones(n)
+
+pc = diagonal_preconditioner(residual!, R, x, b, h)       # Jacobi preconditioner: pc.P = |diag(A)| = 2/h²
+g  = λmax_gershgorin(residual!, R, x, b, h)               # Gershgorin bound of λmax(D⁻¹A): 2.0
+l  = λmax_lanczos(residual!, R, x, b, h; D=pc.D, k=20)    # Ritz value l.θ = 1.9972 (exact: 1 + cos(πh) = 1.9995)
+Δτ = 2 / sqrt(g.λmax)                                     # DR pseudo-time step
+```
+
+On a GPU, only the arrays change, for example `CUDA.zeros(n)`, or `MtlArray`s in Float32 with Metal. For several
+fields, pass tuples and a mask:
+
+```julia
+V    = (Vx, Vy, Vz)                   # unknowns, one array per component (sizes may differ)
+R    = map(similar, V)                # residuals, same sizes
+mask = (mx, my, mz)                   # 1: unknown, 0: Dirichlet entry
+pc   = diagonal_preconditioner(residual!, R, V, args...; mask)
+l    = λmax_lanczos(residual!, R, V, args...; mask, D=pc.D, k=20)                 # cold start
+l    = λmax_lanczos(residual!, R, V, args...; mask, D=pc.D, k=5, v0=l.u, bound=:sharp)   # warm restart
+```
+
+## Functions
+
+Each function has an in-place form (`diagonal_preconditioner!`, `probe!`, `λmax_gershgorin!`, `λmax_lanczos!`) that
+works in a preallocated `ProbeWorkspace` or `LanczosWorkspace`. On the CPU, the in-place forms do not allocate and are
+type-stable, which suits repeated calls inside a DR loop:
+
+```julia
+ws = ProbeWorkspace(R, x); lw = LanczosWorkspace(R, x; k=20)      # once
+pc = diagonal_preconditioner!(ws, residual!, R, x, args...; mask)
+l  = λmax_lanczos!(lw, residual!, R, x, args...; mask, D=pc.D, k=5, v0=l.u, bound=:sharp)   # every nout iterations
+```
+
+| Function | Returns | Cost (residual evaluations) |
+|---|---|---|
+| `diagonal_preconditioner` | `P = abs.(diag(A))` (1 on fixed entries), the signed diagonal `D`, its sign `s` | `nfields · period^d + 2`, `period ≥ w + 1` |
+| `probe` | diagonal `D` and absolute row sums `G = Σ_j abs(A_ij)` | `nfields · period^d + 2`, `period ≥ 2w + 1` |
+| `λmax_gershgorin` | `max_i G_i / abs(A_ii)`, an upper bound of λmax(D⁻¹A) | as `probe` |
+| `λmax_lanczos` | Ritz value `θ` (lower bound), upper estimates `θ + abs(β_k)` and `θ + abs(β_k z_k)`, Ritz vector `u` | `k + 2` |
+
+`w` is the half-width of the stencil, in grid indices. The default `period = 3` is exact for the diagonal when
+`w ≤ 2` and for the row sums when `w = 1`. A too small period is not detected and can make the Gershgorin value fall
+below λmax. See the [user guide](https://tduretz.github.io/DRTools.jl/dev/guide/).
+
+## Documentation
+
+- [User guide](https://tduretz.github.io/DRTools.jl/dev/guide/): the residual contract, ghost cells, masks, the
+  colouring period, backends and precision, and use in a DR loop
+- [Method](https://tduretz.github.io/DRTools.jl/dev/method/): probing, Gershgorin and Lanczos, and what the
+  estimates guarantee
+- [Validation](https://tduretz.github.io/DRTools.jl/dev/validation/): all test problems and their results
+
+## Validation
+
+The test suite (`test/`, own environment) compares every estimator with exact references:
+
+- 3-point and 5-point Laplacians, against closed-form eigenvalues;
+- patches of 2 × 2 Q1 and Q2 elements, against the assembled matrix;
+- the 1D Poisson and 2D Stokes DR prototypes of
+  [GMD 19, 5343 (2026)](https://gmd.copernicus.org/articles/19/5343/2026/), against the dense Jacobian and the
+  hand-derived Gershgorin estimates;
+- the GPU code paths, with [JLArrays](https://github.com/JuliaGPU/GPUArrays.jl) in Float32 and Float64;
+- no allocation and type stability of the in-place functions.
+
+```bash
+julia --project -e 'using Pkg; Pkg.test()'                        # tests
+julia --project=docs -e 'using Pkg; Pkg.instantiate()'; julia --project=docs docs/make.jl   # docs, docs/build
+```
+
+## Next
+
+λmin estimators: a Rayleigh quotient during the DR iterations, and Lanczos.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
