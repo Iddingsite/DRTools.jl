@@ -106,6 +106,17 @@ examples (e.g. 11.9 instead of 56.2 iterations per grid point for a compressible
 sixth. The balanced inner solves avoid
 oversolving between pressure updates.
 
+## Nonlinear coefficients
+
+```julia
+rel = Relaxation(; mode=:exponential, θ=0.5)   # or :linear
+relax!(k, k_of_u, rel)                         # k ← k (k(u)/k)^θ, inside the residual
+```
+
+Relaxing a strongly nonlinear coefficient instead of recomputing it at every DR iteration can halve the iteration
+count (nonlinear 1D Poisson, AR-DR: 42 500 → 20 300). When the coefficient is relaxed, refresh the diagonal
+preconditioner every few tens of iterations.
+
 ## Functions
 
 Each function has an in-place form (`diagonal_preconditioner!`, `probe!`, `λmax_gershgorin!`, `λmax_lanczos!`) that

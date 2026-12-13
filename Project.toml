@@ -1,6 +1,6 @@
 name = "DRTools"
 uuid = "c2778373-d352-4825-9be9-4e13c61f0902"
-version = "0.3.0"
+version = "0.4.0"
 authors = ["tduretz"]
 
 [deps]
@@ -8,6 +8,6 @@ KernelAbstractions = "63c18a36-062a-441e-b654-da1e3ab1ce7c"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
 
 [compat]
-KernelAbstractions = "0.9"
+KernelAbstractions = "0.9, 0.10"
 LinearAlgebra = "1"
 julia = "1.10"

@@ -46,6 +46,13 @@ ph_penalty
 ph_penalty!
 ```
 
+## Nonlinear quantities
+
+```@docs
+Relaxation
+relax!
+```
+
 ## Workspaces
 
 ```@docs

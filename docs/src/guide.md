@@ -234,6 +234,34 @@ the next. Two corrections make the local rule robust:
 `f` is not critical: `f ≈ 2.5–6` was close to optimal on every problem tested, from incompressible Stokes with
 contrasts of 10⁶ to visco-elasto-plastic and two-phase flow.
 
+### Nonlinear coefficients: relaxation
+
+A strongly nonlinear coefficient recomputed from scratch at every DR iteration feeds its fast variations into the
+iteration. [`Relaxation`](@ref) and [`relax!`](@ref) let it follow the solution more slowly:
+
+```julia
+rel = Relaxation(; mode=:exponential, θ=0.5)   # or mode=:linear; 0 < θ < 2
+function residual!(R, u, k, kt, rel, args...)
+    coefficient!(kt, u, args...)               # k(u)
+    relax!(k, kt, rel)                         # k ← k (k(u)/k)^θ
+    # ... residual with the coefficient k
+end
+```
+
+- `:linear`: `k ← k + θ (k(u) - k)`.
+- `:exponential`: `k ← k (k(u)/k)^θ`, which is linear in `log k`. It suits strictly positive coefficients that span
+  orders of magnitude. Where either value is ≤ 0 it falls back to the linear rule, but it is not suited to
+  quantities that switch on and off, such as a plastic multiplier.
+
+When the coefficient is relaxed, refresh the diagonal preconditioner (a few residual evaluations by colour probing)
+more often than λmax, e.g. every 20 iterations, so that it follows the relaxed coefficient. The probing residual
+keeps the coefficient frozen.
+
+Whether relaxation helps depends on the problem. On the nonlinear 1D Poisson problem of the Validation page,
+`θ = 0.5` halves the iteration count. On a visco-elasto-plastic Stokes problem, relaxing the plastic multiplier or
+the effective viscosity did not reduce it; there, a mild linear over-relaxation of the plastic multiplier (θ ≈ 1.075)
+was best.
+
 ### λ-based damping or AR-DR?
 
 - λ-based damping is the scheme of the GMD article. With `c_fact ≈ 0.5–1` and `nout = 10–100` it converges in
