@@ -38,6 +38,9 @@ end
         c = 2 * sqrt(T(0.01)) * T(0.9)
         @test p.c ≈ c && p.α ≈ 2p.Δτ^2 / (2 + c * p.Δτ) && p.β ≈ (2 - c * p.Δτ) / (2 + c * p.Δτ)
         @test typeof(p.α) == T && typeof(p.β) == T
+        set_λmin!(p, 10)                                                     # roundoff: λmin > λmax
+        @test p.λmin == p.λmax && p.β >= 0 && p.c ≈ 2 / p.Δτ
+        set_λmin!(p, 0.01)
         @test ardr_coefficients(1, T(1)) == (T(1) / 2, T(0)) && eltype(ardr_coefficients(5, T(1))) == T
         q = DRParams(T; ardr=true); set_λmax!(q, 2)
         @test q.β == 0 && q.α ≈ q.Δτ^2 / 2                                          # k = 0: no momentum yet
@@ -207,6 +210,15 @@ end
         @test typeof(p.α) == T && typeof(p.λmin) == T
     end
 
+    @testset "GPU reductions over views: inferred ($T)" for T in (Float32, Float64)
+        V() = view(JLArray(rand(T, 6, 7)), 2:5, 2:6)                         # GPUArrays: mapreduce over views is not inferred
+        R, R0, d, P, m = V(), V(), V(), V(), JLArray(ones(T, 4, 5))
+        @test (@inferred λmin_rayleigh(R, R0, d, P, T(1); mask=m)) isa T
+        @test (@inferred λmin_rayleigh((R,), (R0,), (d,), (P,), T(1))) isa T
+        @test (@inferred DRTools.fdot((R,), (d,))) isa T
+        p = DRParams(T; ardr=true, nrestart=1); set_λmax!(p, 2)
+        @inferred update_dr_parameters!(p, R, R0, d, P, 2; mask=m)
+    end
     @testset "GPU code path (JLArrays), $T" for T in (Float32, Float64)
         n = 33
         res = map((Array, JLArray)) do AT

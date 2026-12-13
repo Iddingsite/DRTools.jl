@@ -35,7 +35,8 @@ fzero!(t::Tuple) = (tforeach(c -> fill!(c, zero(eltype(c))), t); t)
 isgpu(A) = !(KA.get_backend(A) isa KA.CPU)
 
 "Inner product: a SIMD loop on the CPU (no allocation), a fused reduction on GPUs (a small device buffer)."
-_dot(a::AbstractArray, b::AbstractArray) = isgpu(a) ? mapreduce(*, +, a, b) : _dot_cpu(a, b)
+_dot(a::AbstractArray, b::AbstractArray) =
+    isgpu(a) ? mapreduce(*, +, a, b)::promote_type(eltype(a), eltype(b)) : _dot_cpu(a, b)
 function _dot_cpu(a, b)
     s = zero(promote_type(eltype(a), eltype(b)))
     @inbounds @simd for I in eachindex(a, b)
@@ -45,7 +46,8 @@ function _dot_cpu(a, b)
 end
 "max_I |g| / |d| over the entries with d ≠ 0 (Gershgorin ratios)."
 _maxratio(G::AbstractArray, D::AbstractArray) =
-    isgpu(G) ? mapreduce((g, d) -> iszero(d) ? zero(g) : g / abs(d), max, G, D) : _maxratio_cpu(G, D)
+    isgpu(G) ? mapreduce((g, d) -> iszero(d) ? zero(g) : g / abs(d), max, G, D)::_ratiotype(G, D) : _maxratio_cpu(G, D)
+_ratiotype(G, D) = typeof(zero(eltype(G)) / one(eltype(D)))
 function _maxratio_cpu(G, D)
     r = zero(eltype(G))
     @inbounds for I in eachindex(G, D)
@@ -58,9 +60,12 @@ end
 "Σ over the entries of f(x₁[I], x₂[I], ...), the entries with m[I] == 0 skipped (m = nothing: none)."
 _mapsum(f::F, m, xs::Vararg{AbstractArray,N}) where {F,N} =
     isgpu(first(xs)) ? _mapsum_gpu(f, m, xs...) : _mapsum_cpu(f, m, xs...)
-_mapsum_gpu(f::F, ::Nothing, xs::Vararg{AbstractArray,N}) where {F,N} = mapreduce(f, +, xs...)
+# GPU reductions over several arrays: the result type is asserted, since GPUArrays' `mapreduce` is not inferred when
+# the arrays are views (SubArrays of device arrays).
+_mapsum_gpu(f::F, ::Nothing, xs::Vararg{AbstractArray,N}) where {F,N} = mapreduce(f, +, xs...)::_maptype(f, xs...)
 _mapsum_gpu(f::F, m, xs::Vararg{AbstractArray,N}) where {F,N} =
-    mapreduce((mi, x...) -> (v = f(x...); ifelse(iszero(mi), zero(v), v)), +, m, xs...)
+    mapreduce((mi, x...) -> (v = f(x...); ifelse(iszero(mi), zero(v), v)), +, m, xs...)::_maptype(f, xs...)
+_maptype(f::F, xs::Vararg{AbstractArray,N}) where {F,N} = typeof(f(map(x -> zero(eltype(x)), xs)...))
 @inline _keep(::Nothing, I, v) = v
 @inline _keep(m, I, v) = @inbounds ifelse(iszero(m[I]), zero(v), v)
 function _mapsum_cpu(f::F, m, xs::Vararg{AbstractArray,N}) where {F,N}

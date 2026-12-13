@@ -78,7 +78,8 @@ function ph_penalty!(γ, η; f=2.5, γ_phy=nothing, ηref=_median(η))
     if γ_phy === nothing
         γ .= fT .* max.(η, r)
     else
-        γ .= min.(γ_phy, fT .* max.(η, r))
+        γp = γ_phy isa Number ? T(γ_phy) : γ_phy    # a Float64 scalar must not reach a Float32 kernel (Metal)
+        γ .= min.(γp, fT .* max.(η, r))
     end
     return γ
 end

@@ -86,17 +86,19 @@ end
         @inferred ph_check!(ph, 0.5, T(1), T(2))
         @inferred ph_check!(ph, 0.5, (T(1), T(2)), (T(3), T(4)))
         ph_begin!(ph, 1.0, 1.0, 1e-8); ph_check!(ph, 0.5, (T(1), T(2)), (T(3), T(4)))
-        @test (@allocated ph_begin!(ph, 1.0, 1.0, 1e-8)) == 0
-        @test (@allocated ph_check!(ph, 0.5, (T(1), T(2)), (T(3), T(4)))) == 0
+        @test allocs(ph_begin!, ph, 1.0, 1.0, 1e-8) <= ALLOC_LIMIT
+        @test allocs(ph_check!, ph, 0.5, (T(1), T(2)), (T(3), T(4))) <= ALLOC_LIMIT
         η, γ = rand(T, 16, 16) .+ T(0.5), zeros(T, 16, 16)
-        ph_penalty!(γ, η; ηref=1, γ_phy=T(2))
-        @test (@allocated ph_penalty!(γ, η; ηref=1, γ_phy=T(2))) == 0
+        pen!(γ, η, γp) = ph_penalty!(γ, η; ηref=1, γ_phy=γp)
+        @test allocs(pen!, γ, η, T(2)) <= ALLOC_LIMIT
+        @test allocs(pen!, γ, η, 2.0) <= ALLOC_LIMIT                                   # Float64 scalar cap
     end
 
     @testset "ph_penalty on JLArrays ($T)" for T in (Float32, Float64)
         η = rand(T, 8, 8) .+ T(0.1)
         γ = Array(ph_penalty(JLArray(η); γ_phy=T(1)))
         @test γ ≈ ph_penalty(η; γ_phy=T(1)) && eltype(γ) == T
+        @test Array(ph_penalty(JLArray(η); γ_phy=1.0)) ≈ γ                         # Float64 scalar cap
     end
 
     @testset "2D Stokes prototype: PH solve" begin
