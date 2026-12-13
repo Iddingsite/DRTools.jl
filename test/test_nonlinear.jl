@@ -81,8 +81,10 @@ end
         for mode in (:linear, :exponential)
             r = Relaxation(T; mode, θ=0.7)
             @inferred relax!(x, y, r)
-            relax!(x, y, r)
-            @test (@allocated relax!(x, y, r)) <= ALLOC_LIMIT
+            @test allocs(relax!, x, y, r) <= ALLOC_LIMIT
+            xt, yt = (x, view(rand(T, 10, 10), 2:9, 2:9)), (y, rand(T, 8, 8) .+ T(0.1))   # tuple with a view
+            @inferred relax!(xt, yt, r)
+            @test allocs(relax!, xt, yt, r) <= ALLOC_LIMIT
         end
     end
 
