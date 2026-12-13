@@ -1,6 +1,6 @@
 # The in-place functions do not allocate on the CPU (after compilation) and are type-stable, for a single array and
 # for a heterogeneous tuple of fields (a matrix and a view, a mask), in Float64 and Float32. The residuals used here
-# do not allocate either, so any allocation would come from DRTools.
+# do not allocate either, so any allocation would come from DynamicRelaxationTools.
 
 "Two uncoupled fields: a 5-point Laplacian on x[1] (matrix, masked boundary), a 3-point one on x[2] (a view)."
 function residual_two_fields!(R, x, h)

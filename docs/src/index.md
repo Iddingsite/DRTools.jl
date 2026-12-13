@@ -1,4 +1,4 @@
-# DRTools.jl
+# DynamicRelaxationTools.jl
 
 Tools for dynamic relaxation (DR) solvers. They compute the Jacobi preconditioner and the largest eigenvalue of the
 preconditioned operator from the residual function alone: no assembled matrix and no hand-derived stencil
@@ -17,13 +17,13 @@ coefficients. These quantities set the DR iteration parameters, for example the 
 
 ```julia
 using Pkg
-Pkg.add(url="https://github.com/tduretz/DRTools.jl")
+Pkg.add(url="https://github.com/tduretz/DynamicRelaxationTools.jl")
 ```
 
 ## Quick start
 
 ```julia
-using DRTools
+using DynamicRelaxationTools
 
 # -u'' = 1 on (0, 1), u(0) = u(1) = 0: 3-point stencil on the n interior nodes, R = A x - b
 function residual!(R, x, b, h)
