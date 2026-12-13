@@ -21,6 +21,14 @@ end
 
 "Zero-initialised copies of the structure of `t` (workspaces: rows a residual never writes stay finite)."
 fsimilar(t::Tuple) = map(c -> fill!(similar(c), zero(eltype(c))), t)
+"""
+    y = zeros_like(x)
+
+A zero-initialised field with the structure of `x`: an array if `x` is an array, a tuple of arrays if `x` is a tuple
+(same component types, sizes and backend). For workspaces such as the residual snapshot `R0` of
+[`update_dr_parameters!`](@ref) or the velocity `∂x∂τ`.
+"""
+zeros_like(x::Union{AbstractArray,Tuple}) = restructure(x, fsimilar(comps(x)))
 fcopy!(a::Tuple, b::Tuple) = (tforeach(copyto!, a, b); a)
 fzero!(t::Tuple) = (tforeach(c -> fill!(c, zero(eltype(c))), t); t)
 
@@ -46,6 +54,24 @@ function _maxratio_cpu(G, D)
     end
     return r
 end
+
+"Σ over the entries of f(x₁[I], x₂[I], ...), the entries with m[I] == 0 skipped (m = nothing: none)."
+_mapsum(f::F, m, xs::Vararg{AbstractArray,N}) where {F,N} =
+    isgpu(first(xs)) ? _mapsum_gpu(f, m, xs...) : _mapsum_cpu(f, m, xs...)
+_mapsum_gpu(f::F, ::Nothing, xs::Vararg{AbstractArray,N}) where {F,N} = mapreduce(f, +, xs...)
+_mapsum_gpu(f::F, m, xs::Vararg{AbstractArray,N}) where {F,N} =
+    mapreduce((mi, x...) -> (v = f(x...); ifelse(iszero(mi), zero(v), v)), +, m, xs...)
+@inline _keep(::Nothing, I, v) = v
+@inline _keep(m, I, v) = @inbounds ifelse(iszero(m[I]), zero(v), v)
+function _mapsum_cpu(f::F, m, xs::Vararg{AbstractArray,N}) where {F,N}
+    s = zero(promote_type(map(eltype, xs)...))
+    @inbounds @simd for I in eachindex(xs...)
+        s += _keep(m, I, f(map(x -> x[I], xs)...))
+    end
+    return s
+end
+"Σ over the components (masks ms) and entries of f(x₁, x₂, ...) for fields xs (tuples of components)."
+fmapsum(f::F, ms::Tuple, xs::Vararg{Tuple,N}) where {F,N} = sum(map((m, c...) -> _mapsum(f, m, c...), ms, xs...))
 
 "Inner product of two fields."
 fdot(a::Tuple, b::Tuple) = sum(map(_dot, a, b))

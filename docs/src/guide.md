@@ -132,3 +132,68 @@ end
 ```
 
 For residuals written as `R = b - A x` (`s = -1`), the update is the familiar `∂x∂τ = β ∂x∂τ + R/P`.
+
+## Iteration parameters: λmin-based damping and AR-DR
+
+[`DRParams`](@ref) holds the iteration parameters α, β of one block of unknowns and updates them during the
+iterations, either from a Rayleigh-quotient estimate of λmin (damping `c = c_fact 2√λmin`) or by AR-DR, a momentum
+ramp with adaptive restart that needs λmax only:
+
+```julia
+p  = DRParams(eltype(R); s=pc.s, c_fact=0.9, 𝐶=0.99, nout=100)   # ardr=true, nrestart=10: AR-DR
+set_λmax!(p, l.λmax)                                             # Δτ, α, β; again after every new λmax
+R0 = zeros_like(R)                                               # snapshot of the residual (λmin only)
+for iter in 1:itmax
+    residual!(R, x, args...)
+    update_dr_parameters!(p, R, R0, ∂x∂τ, pc.P, iter; mask)    # after the residual, before the update
+    dr_update!(x, ∂x∂τ, R, pc.P, p; mask)                       # ∂x∂τ = β ∂x∂τ - s R/P, x += α ∂x∂τ
+end
+```
+
+- `update_dr_parameters!` must be called after the residual of iteration `iter` and before the update of `∂x∂τ`:
+  the last increment is then `α ∂x∂τ`, and λmin needs no division by β (which vanishes at an AR-DR restart).
+- The residual is copied into `R0` only at the iteration before each λmin estimate, i.e. once every `nout`
+  iterations. Call [`invalidate!`](@ref) after anything other than the update of `x` that changes the residual
+  between two iterations (an outer Powell-Hestenes pressure update, a new preconditioner, ...): the next estimate
+  then waits for a fresh residual difference. [`set_λmax!`](@ref) invalidates too.
+- One `DRParams` per block of unknowns (e.g. velocity and fluid pressure), each with its own λmax and λmin.
+- `dr_update!` is optional: the update is usually fused into the solver's own kernels, with `p.α`, `p.β`.
+- `T` (here `eltype(R)`) is the precision of the parameters: `Float32` on devices without Float64.
+
+The cost is two reductions every `nout` iterations for λmin, one every `nrestart` iterations for AR-DR. On the CPU
+nothing allocates; on GPUs, the reductions need a small device buffer, as for the estimators.
+
+### Outer loops (Powell-Hestenes, nonlinear problems)
+
+When an outer iteration changes the residual between two DR iterations, a residual difference across it no longer
+measures `A Δu`. Call [`invalidate!`](@ref) after the outer update; the λmin estimate then waits for the next
+snapshot. A Powell-Hestenes (augmented Lagrangian) Stokes solver:
+
+```julia
+p = DRParams(; s=pc.s, nout=20); set_λmax!(p, l.λmax)
+iter = 0
+for itPH in 1:itPH_max
+    for _ in 1:itmax                                    # inexact velocity solve
+        iter += 1
+        residual!(R, V, args...)                        # momentum, with the penalty term -∇(γ Rp)
+        update_dr_parameters!(p, R, R0, ∂V∂τ, pc.P, iter)
+        dr_update!(V, ∂V∂τ, R, pc.P, p)
+        mod(iter, p.nout) == 0 && converged(R) && break
+    end
+    Pt .+= γ .* Rp                                      # pressure update
+    invalidate!(p)                                      # the residual changed with Pt
+end
+```
+
+For a nonlinear residual, re-estimate the preconditioner and λmax every few `nout` iterations (warm-restarted
+Lanczos) and pass λmax to [`set_λmax!`](@ref), which also invalidates the snapshot. Several blocks of unknowns
+(e.g. velocity and fluid pressure) take one `DRParams` each.
+
+### λ-based damping or AR-DR?
+
+- λ-based damping is the scheme of the GMD article. With `c_fact ≈ 0.5–1` and `nout = 10–100` it converges in
+  `O(n)` iterations on linear problems. The Rayleigh quotient follows the slowest mode once the high-frequency
+  content is damped; with very short solves (a few hundred iterations), it can over-estimate λmin and over-damp.
+- AR-DR needs no λmin. It is the more robust choice when λmin is poorly estimated (strongly nonlinear problems,
+  short inexact solves inside an outer loop). Test the restart often: `nrestart = 1–10`. Rare tests
+  (`nrestart ≳ 20`) let the momentum run against the residual and can stall or diverge.

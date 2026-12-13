@@ -56,6 +56,25 @@ passed as views.
 For Stokes, the probed Gershgorin bound is identical to the hand-derived `Gershgorin_Stokes2D_SchurComplement` of the
 prototype. The probed diagonal matches its analytical diagonal to round-off.
 
+## DR iteration parameters
+
+`test/test_relaxation.jl` checks [`DRParams`](@ref):
+
+- the coefficients of the damped scheme and of AR-DR, in Float64 and Float32;
+- the Rayleigh quotient against its explicit value, for a tuple of fields with a mask;
+- complete DR solves of the 1D Laplacian (λ-based damping and AR-DR converge in `O(n)` iterations, the Rayleigh
+  quotient converges to the exact λmin of `D⁻¹A` within 1 %) and of the 2D Stokes prototype (tuple of staggered
+  views, `s = -1`);
+- the bookkeeping: the snapshot is taken at the iteration before each check, discarded by `invalidate!` and
+  `set_λmax!`; `nout = 1`; the AR-DR ramp, restart test (every `nrestart` iterations) and `reset_ardr!`;
+- the sign convention: `R = A x - f` (`s = 1`) and `R = f - A x` (`s = -1`) give the same iterates;
+- `dr_update!` leaves masked entries unchanged;
+- a Powell-Hestenes outer loop on the 2D Stokes prototype, with `invalidate!` after each pressure update;
+- no allocation and type stability of `update_dr_parameters!`, `λmin_rayleigh`, `dr_update!`, in Float64 and
+  Float32, for a heterogeneous tuple with a mask;
+- the GPU code path (JLArrays, KernelAbstractions residual, Float32 and Float64): same iteration counts and
+  solution as on the CPU.
+
 ## GPU code paths
 
 `test/test_gpu_jlarrays.jl` runs the GPU code paths with [JLArrays](https://github.com/JuliaGPU/GPUArrays.jl), the

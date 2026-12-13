@@ -20,6 +20,22 @@ probe!
 λmax_lanczos!
 ```
 
+## DR iteration parameters
+
+```@docs
+DRParams
+set_λmax!
+set_λmin!
+update_dr_parameters!
+invalidate!
+reset_ardr!
+dr_update!
+λmin_rayleigh
+dr_coefficients
+ardr_coefficients
+zeros_like
+```
+
 ## Workspaces
 
 ```@docs

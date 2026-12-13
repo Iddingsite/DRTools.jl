@@ -59,6 +59,33 @@ l    = λmax_lanczos(residual!, R, V, args...; mask, D=pc.D, k=20)              
 l    = λmax_lanczos(residual!, R, V, args...; mask, D=pc.D, k=5, v0=l.u, bound=:sharp)   # warm restart
 ```
 
+## DR iteration parameters
+
+`DRParams` holds the parameters α, β of the damped DR scheme ([GMD 2026](https://gmd.copernicus.org/articles/19/5343/2026/),
+Eqs. 16-21) and updates them during the iterations, in one of two modes:
+
+- **λ-based damping**: `c = c_fact 2√λmin`, λmin from the Rayleigh quotient of the last increment, every `nout`
+  iterations (two reductions; the residual is copied once every `nout` iterations);
+- **AR-DR** (`ardr = true`): momentum ramp `β_k = (k-1)/(k+2)` with adaptive restart, tested every `nrestart`
+  iterations (one reduction). Needs λmax only.
+
+Allocation-free on the CPU, type-stable, any backend, Float32 or Float64:
+
+```julia
+p  = DRParams(eltype(R); s=pc.s, nout=100)          # DRParams(...; ardr=true, nrestart=5): AR-DR
+R0 = zeros_like(R)                                  # residual snapshot (λmin only; array or tuple)
+set_λmax!(p, l.λmax)                                # again after every new λmax estimate
+for iter in 1:itmax
+    residual!(R, x, args...)
+    update_dr_parameters!(p, R, R0, ∂x∂τ, pc.P, iter)   # after the residual, before the update
+    dr_update!(x, ∂x∂τ, R, pc.P, p)                     # ∂x∂τ = β ∂x∂τ - s R/P, x += α ∂x∂τ
+end
+invalidate!(p)    # after an outer update that changes R (e.g. a Powell-Hestenes pressure update)
+```
+
+See the [user guide](https://tduretz.github.io/DRTools.jl/dev/guide/) for outer loops, several blocks of unknowns
+and the choice between the two modes.
+
 ## Functions
 
 Each function has an in-place form (`diagonal_preconditioner!`, `probe!`, `λmax_gershgorin!`, `λmax_lanczos!`) that
@@ -77,6 +104,7 @@ l  = λmax_lanczos!(lw, residual!, R, x, args...; mask, D=pc.D, k=5, v0=l.u, bou
 | `probe` | diagonal `D` and absolute row sums `G = Σ_j abs(A_ij)` | `nfields · period^d + 2`, `period ≥ 2w + 1` |
 | `λmax_gershgorin` | `max_i G_i / abs(A_ii)`, an upper bound of λmax(D⁻¹A) | as `probe` |
 | `λmax_lanczos` | Ritz value `θ` (lower bound), upper estimates `θ + abs(β_k)` and `θ + abs(β_k z_k)`, Ritz vector `u` | `k + 2` |
+| `update_dr_parameters!` | DR parameters α, β of a `DRParams`: λmin by Rayleigh quotient (damping), or AR-DR | 2 reductions per `nout` (AR-DR: 1 per `nrestart`) |
 
 `w` is the half-width of the stencil, in grid indices. The default `period = 3` is exact for the diagonal when
 `w ≤ 2` and for the row sums when `w = 1`. A too small period is not detected and can make the Gershgorin value fall
@@ -109,7 +137,11 @@ julia --project=docs -e 'using Pkg; Pkg.instantiate()'; julia --project=docs doc
 
 ## Next
 
-λmin estimators: a Rayleigh quotient during the DR iterations, and Lanczos.
+- λmin is estimated during the DR iterations (Rayleigh quotient of the last increment, `update_dr_parameters!`).
+  Lanczos also returns a Ritz estimate `θmin`, but at the low end of the spectrum it needs ~1.5√κ steps, as many as
+  a good part of the solve: use it as a reference, not inside the DR loop. A Rayleigh–Ritz estimate over a window of
+  increments was tested: better early estimates, but no consistent reduction of the iteration count.
+- Use in DR codes.
 
 ## License
 

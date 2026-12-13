@@ -15,6 +15,8 @@ included.
 - [`diagonal_preconditioner`](@ref): Jacobi preconditioner |diag(A)| by (cheaper) colour probing
 - [`λmax_gershgorin`](@ref): Gershgorin bound of λmax of D⁻¹A from probing
 - [`λmax_lanczos`](@ref): λmax of D⁻¹A by Lanczos iterations (matrix-free, symmetric operators)
+- [`DRParams`](@ref), [`update_dr_parameters!`](@ref): DR iteration parameters, λmin-based damping (Rayleigh quotient)
+  or AR-DR (adaptive-restart momentum)
 
 Each has an in-place form (`probe!`, `diagonal_preconditioner!`, `λmax_gershgorin!`, `λmax_lanczos!`) that works in a
 preallocated workspace ([`ProbeWorkspace`](@ref), [`LanczosWorkspace`](@ref)) and does not allocate on the CPU (on
@@ -30,8 +32,11 @@ include("kernels.jl")
 include("tridiagonal.jl")
 include("probing.jl")
 include("lanczos.jl")
+include("relaxation.jl")
 
 export probe, diagonal_preconditioner, λmax_gershgorin, λmax_lanczos
 export ProbeWorkspace, LanczosWorkspace, probe!, diagonal_preconditioner!, λmax_gershgorin!, λmax_lanczos!
+export DRParams, set_λmax!, set_λmin!, invalidate!, reset_ardr!, update_dr_parameters!, dr_update!
+export dr_coefficients, ardr_coefficients, λmin_rayleigh, zeros_like
 
 end
