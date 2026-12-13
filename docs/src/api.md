@@ -36,6 +36,16 @@ ardr_coefficients
 zeros_like
 ```
 
+## Powell-Hestenes outer loops
+
+```@docs
+PHControl
+ph_begin!
+ph_check!
+ph_penalty
+ph_penalty!
+```
+
 ## Workspaces
 
 ```@docs

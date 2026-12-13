@@ -9,4 +9,5 @@ include("fd_prototypes.jl")          # residuals of the DR prototypes (GMD 2026)
     include("test_prototypes.jl")    # DR prototypes, GMD 2026 (1D Poisson, 2D Stokes)
     include("test_gpu_jlarrays.jl")  # GPU code paths (JLArrays), Float32 and Float64
     include("test_relaxation.jl")    # DR iteration parameters: λ-based damping, AR-DR (CPU, JLArrays)
+    include("test_powell_hestenes.jl")  # Powell-Hestenes: inexact inner solves, penalty parameter
 end

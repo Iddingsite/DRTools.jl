@@ -75,6 +75,39 @@ prototype. The probed diagonal matches its analytical diagonal to round-off.
 - the GPU code path (JLArrays, KernelAbstractions residual, Float32 and Float64): same iteration counts and
   solution as on the CPU.
 
+## Powell-Hestenes outer loops
+
+`test/test_powell_hestenes.jl` checks the following:
+
+- [`PHControl`](@ref): the balanced rule `‖R‖ ≤ σ‖J‖`, per block for tuples; the fallback to the fixed relative
+  drop once the pressure has converged; the `:fixed` mode; argument checks. It is type-stable and allocates nothing,
+  in Float64 and Float32.
+- [`ph_penalty`](@ref): the floor, the cap (scalar and field), `f` and `ηref`, and the median. The in-place form
+  allocates nothing when `ηref` is given. It runs on JLArrays in Float32 and Float64.
+- A complete PH solve of the 2D Stokes prototype (inclusion of viscosity 10², bulk viscosity 2·10³ η) to a
+  relative tolerance of 10⁻⁸:
+
+| penalty | inner solve | DR iterations |
+|---|---|---|
+| harmonic mean(ηb, 60 mean(η)) | fixed (`rel_drop = 1e-3`) | 1940 |
+| `ph_penalty(η; γ_phy=ηb)` | fixed | 1880 |
+| `ph_penalty(η; γ_phy=ηb)` | balanced (`σ = 0.3`) | 920 |
+
+On the 2D examples of [AutoTuningGMD](https://github.com/tduretz/AutoTuningGMD), the penalty with `f = 2.5` was
+compared with the hand-tuned scalar penalty of each example. The table gives DR iterations per grid point:
+
+| example | hand-tuned γ | `ph_penalty` |
+|---|---|---|
+| compressible inclusion (10²) | 56.2 | 11.9 |
+| Moulas layer, compressible (form 1, per time step) | 7.3 | 6.8 |
+| Räss et al. (2022) inclusion (10⁻³, smoothed) | 10.6 | 10.2 |
+| two-phase poro-viscous inclusion | 21.4 | 21.8 |
+| visco-elasto-plastic shear bands (20 steps) | 74.5 | 75.4 |
+| 10 inclusions, 10⁻³ and 10³ (Duretz et al., 2026, App. B) | 196 | 230 |
+
+The rule matches or beats the hand-tuned value on all of them except the 10-inclusion case, where it is 17 % slower,
+and none of them needs tuning.
+
 ## GPU code paths
 
 `test/test_gpu_jlarrays.jl` runs the GPU code paths with [JLArrays](https://github.com/JuliaGPU/GPUArrays.jl), the

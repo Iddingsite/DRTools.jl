@@ -189,6 +189,51 @@ For a nonlinear residual, re-estimate the preconditioner and λmax every few `no
 Lanczos) and pass λmax to [`set_λmax!`](@ref), which also invalidates the snapshot. Several blocks of unknowns
 (e.g. velocity and fluid pressure) take one `DRParams` each.
 
+### Powell-Hestenes: inexact inner solves and the penalty parameter
+
+Two choices decide the cost of a PH solver: how far each inner DR solve is converged, and the penalty `γ`.
+
+**Inner solves.** [`PHControl`](@ref) holds the stopping rule. With `mode = :balanced`, an inner solve stops once
+`‖R‖ ≤ σ ‖J‖`, where `J` is the jump of the residual at the next pressure update (for the momentum,
+`J = ∇(γ Rp)`): converging further is wasted, since the update moves the residual by `‖J‖` anyway. Once the pressure
+error is below the tolerance, it falls back to `mode = :fixed`, a relative drop `err_dr ≤ rel_drop · err_glob`.
+
+```julia
+ph = PHControl(; mode=:balanced, σ=0.3)
+for itPH in 1:itPH_max
+    ph_begin!(ph, err_glob, err_p, ϵ)
+    while !ph.converged && err_glob > ϵ
+        # DR iteration, then every nout iterations:
+        ph_check!(ph, err_dr, norm(R), norm_of_gradient(γ .* Rp))
+    end
+    Pt .+= γ .* Rp; invalidate!(p)
+end
+```
+
+Several blocks whose residuals jump at the update (e.g. velocity and fluid pressure in a two-phase solver) pass
+tuples: `ph_check!(ph, err_dr, (‖R_V‖, ‖R_Pf‖), (‖J_V‖, ‖J_Pf‖))`.
+
+**Penalty.** [`ph_penalty`](@ref) sets `γ = min(γ_phy, f max(η, ηref))` from the viscosity field:
+
+```julia
+γ = ph_penalty(ηc)                  # incompressible
+γ = ph_penalty(ηc; γ_phy=K .* Δt)   # compressible: capped at the physical penalty
+```
+
+A pressure mode controlled by the viscosity `η` is reduced by about `1/(1 + γ/η)` per PH iteration, so `γ = f η`
+reduces every mode at the same rate. A scalar `γ` from statistics of `η` (mean, harmonic or geometric) is too strong
+in weak regions and too weak in strong ones. Its best factor also changes by orders of magnitude from one problem to
+the next. Two corrections make the local rule robust:
+
+- **Floor `ηref`, default `median(η)`.** The pressure of a weak inclusion is set by the matrix around it, not by
+  the inclusion's own viscosity. Without the floor, these modes converge very slowly.
+- **Cap `γ_phy`.** In a compressible problem, `γ = γ_phy` solves the compressible part of the pressure exactly in
+  one update, and larger values are unstable. This replaces the usual harmonic mean of `γ_phy` and a numerical
+  penalty, which forces `γ` below both.
+
+`f` is not critical: `f ≈ 2.5–6` was close to optimal on every problem tested, from incompressible Stokes with
+contrasts of 10⁶ to visco-elasto-plastic and two-phase flow.
+
 ### λ-based damping or AR-DR?
 
 - λ-based damping is the scheme of the GMD article. With `c_fact ≈ 0.5–1` and `nout = 10–100` it converges in
