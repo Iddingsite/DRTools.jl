@@ -108,6 +108,29 @@ compared with the hand-tuned scalar penalty of each example. The table gives DR 
 The rule matches or beats the hand-tuned value on all of them except the 10-inclusion case, where it is 17 % slower,
 and none of them needs tuning.
 
+## Relaxation of nonlinear quantities
+
+`test/test_nonlinear.jl` checks [`Relaxation`](@ref) and [`relax!`](@ref):
+
+- the linear and exponential rules, the fallback to the linear rule where a value is ≤ 0, over-relaxation and
+  `θ = 1`, and argument checks;
+- tuples of fields and a Float32 `θ` on Float64 fields;
+- type stability and allocations, in Float64 and Float32;
+- JLArrays, in Float32 and Float64;
+- a DR solve (AR-DR, `𝐶 = 0.9`) of a nonlinear 1D Poisson problem, `-(k(u') u')' = 0` with a shear-thinning
+  conductivity, 200 cells, to a relative tolerance of 10⁻⁸:
+
+| coefficient update | DR iterations |
+|---|---|
+| `k ← k(u)` at each iteration | 9900 |
+| linear, `θ = 0.5` | 9100 |
+| exponential, `θ = 0.5` | 7400 |
+
+On the 800-cell version of [AutoTuningGMD](https://github.com/tduretz/AutoTuningGMD)
+(`1D/Poisson1D_NonLinear.jl`, tolerance 10⁻¹⁰, diagonal refreshed every 20 iterations), linear relaxation with
+`θ = 0.5` reduces the AR-DR iteration count from 42 500 to 20 300. With λ-based damping and `θ = 0.2`, it goes from
+81 400 to 33 500.
+
 ## GPU code paths
 
 `test/test_gpu_jlarrays.jl` runs the GPU code paths with [JLArrays](https://github.com/JuliaGPU/GPUArrays.jl), the

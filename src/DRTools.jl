@@ -19,6 +19,8 @@ included.
   or AR-DR (adaptive-restart momentum)
 - [`PHControl`](@ref), [`ph_penalty`](@ref): Powell-Hestenes outer loops, inexact (balanced) inner solves and penalty
   parameter from the viscosity field
+- [`Relaxation`](@ref), [`relax!`](@ref): linear or exponential relaxation of nonlinear quantities between DR
+  iterations
 
 Each has an in-place form (`probe!`, `diagonal_preconditioner!`, `λmax_gershgorin!`, `λmax_lanczos!`) that works in a
 preallocated workspace ([`ProbeWorkspace`](@ref), [`LanczosWorkspace`](@ref)) and does not allocate on the CPU (on
@@ -36,11 +38,13 @@ include("probing.jl")
 include("lanczos.jl")
 include("relaxation.jl")
 include("powell_hestenes.jl")
+include("nonlinear.jl")
 
 export probe, diagonal_preconditioner, λmax_gershgorin, λmax_lanczos
 export ProbeWorkspace, LanczosWorkspace, probe!, diagonal_preconditioner!, λmax_gershgorin!, λmax_lanczos!
 export DRParams, set_λmax!, set_λmin!, invalidate!, reset_ardr!, update_dr_parameters!, dr_update!
 export dr_coefficients, ardr_coefficients, λmin_rayleigh, zeros_like
 export PHControl, ph_begin!, ph_check!, ph_penalty, ph_penalty!
+export Relaxation, relax!
 
 end
