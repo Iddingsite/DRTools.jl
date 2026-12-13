@@ -73,7 +73,7 @@ Allocation-free on the CPU, type-stable, any backend, Float32 or Float64:
 
 ```julia
 p  = DRParams(eltype(R); s=pc.s, nout=100)          # DRParams(...; ardr=true, nrestart=5): AR-DR
-R0 = map(similar, R)                                # residual snapshot (λmin only)
+R0 = zeros_like(R)                                  # residual snapshot (λmin only; array or tuple)
 set_λmax!(p, l.λmax)                                # again after every new λmax estimate
 for iter in 1:itmax
     residual!(R, x, args...)
@@ -137,7 +137,11 @@ julia --project=docs -e 'using Pkg; Pkg.instantiate()'; julia --project=docs doc
 
 ## Next
 
-λmin estimators: a Rayleigh quotient during the DR iterations, and Lanczos.
+- λmin is estimated during the DR iterations (Rayleigh quotient of the last increment, `update_dr_parameters!`).
+  Lanczos also returns a Ritz estimate `θmin`, but at the low end of the spectrum it needs ~1.5√κ steps, as many as
+  a good part of the solve: use it as a reference, not inside the DR loop. A Rayleigh–Ritz estimate over a window of
+  increments was tested: better early estimates, but no consistent reduction of the iteration count.
+- Use in DR codes.
 
 ## License
 

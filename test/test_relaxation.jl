@@ -20,6 +20,15 @@ function dr_solve!(residual!, R, R0, x, d, P, p, args...; tol, itmax, mask=nothi
 end
 
 @testset "DR parameters" begin
+    @testset "zeros_like" begin
+        a = rand(Float32, 5, 3)
+        z = zeros_like(a)
+        @test z isa Matrix{Float32} && size(z) == size(a) && all(iszero, z) && z !== a
+        A = rand(6, 6); t = (rand(4), view(A, 2:5, 2:4))
+        zt = zeros_like(t)
+        @test zt isa Tuple && length(zt) == 2 && map(size, zt) == map(size, t) && all(c -> all(iszero, c), zt)
+        @test all(iszero, zeros_like(JLArray(a))) && zeros_like(JLArray(a)) isa JLArray{Float32}
+    end
     @testset "coefficients ($T)" for T in (Float64, Float32)
         p = DRParams(T; c_fact=0.9, 𝐶=0.99)
         @test p isa DRParams{T}

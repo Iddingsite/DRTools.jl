@@ -33,6 +33,7 @@ dr_update!
 λmin_rayleigh
 dr_coefficients
 ardr_coefficients
+zeros_like
 ```
 
 ## Workspaces

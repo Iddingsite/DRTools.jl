@@ -21,6 +21,14 @@ end
 
 "Zero-initialised copies of the structure of `t` (workspaces: rows a residual never writes stay finite)."
 fsimilar(t::Tuple) = map(c -> fill!(similar(c), zero(eltype(c))), t)
+"""
+    y = zeros_like(x)
+
+A zero-initialised field with the structure of `x`: an array if `x` is an array, a tuple of arrays if `x` is a tuple
+(same component types, sizes and backend). For workspaces such as the residual snapshot `R0` of
+[`update_dr_parameters!`](@ref) or the velocity `∂x∂τ`.
+"""
+zeros_like(x::Union{AbstractArray,Tuple}) = restructure(x, fsimilar(comps(x)))
 fcopy!(a::Tuple, b::Tuple) = (tforeach(copyto!, a, b); a)
 fzero!(t::Tuple) = (tforeach(c -> fill!(c, zero(eltype(c))), t); t)
 

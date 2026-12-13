@@ -37,6 +37,6 @@ include("relaxation.jl")
 export probe, diagonal_preconditioner, λmax_gershgorin, λmax_lanczos
 export ProbeWorkspace, LanczosWorkspace, probe!, diagonal_preconditioner!, λmax_gershgorin!, λmax_lanczos!
 export DRParams, set_λmax!, set_λmin!, invalidate!, reset_ardr!, update_dr_parameters!, dr_update!
-export dr_coefficients, ardr_coefficients, λmin_rayleigh
+export dr_coefficients, ardr_coefficients, λmin_rayleigh, zeros_like
 
 end

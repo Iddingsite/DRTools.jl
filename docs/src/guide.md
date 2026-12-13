@@ -142,7 +142,7 @@ ramp with adaptive restart that needs λmax only:
 ```julia
 p  = DRParams(eltype(R); s=pc.s, c_fact=0.9, 𝐶=0.99, nout=100)   # ardr=true, nrestart=10: AR-DR
 set_λmax!(p, l.λmax)                                             # Δτ, α, β; again after every new λmax
-R0 = map(similar, R)                                             # snapshot of the residual (λmin only)
+R0 = zeros_like(R)                                               # snapshot of the residual (λmin only)
 for iter in 1:itmax
     residual!(R, x, args...)
     update_dr_parameters!(p, R, R0, ∂x∂τ, pc.P, iter; mask)    # after the residual, before the update
