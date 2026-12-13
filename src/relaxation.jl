@@ -85,11 +85,14 @@ end
 """
     set_λmin!(p::DRParams, λmin)
 
-New estimate of λmin: damping `c = c_fact 2√λmin`, then α, β (λ-based damping only; ignored by AR-DR).
+New estimate of λmin: damping `c = c_fact 2√λmin`, then α, β (λ-based damping only; ignored by AR-DR). λmin is
+clamped to `[0, λmax]` and `c` to `2/Δτ`, so that `β ≥ 0` (roundoff, e.g. in Float16, can make the Rayleigh quotient
+far too large).
 """
 function set_λmin!(p::DRParams{T}, λmin) where {T}
-    p.λmin = T(max(λmin, 0))
+    p.λmin = T(p.λmax > 0 ? clamp(λmin, 0, p.λmax) : max(λmin, 0))   # roundoff (e.g. Float16) can give λmin > λmax
     p.c    = 2*sqrt(p.λmin)*p.c_fact
+    p.Δτ > 0 && (p.c = min(p.c, 2/p.Δτ))                                # β ≥ 0
     return set_coefficients!(p)
 end
 
