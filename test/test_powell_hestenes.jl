@@ -77,7 +77,7 @@ end
         γphy = fill(T(1e4), 3, 3); γphy[1, 1] = T(1)
         γ = ph_penalty(η; γ_phy=γphy)
         @test γ[1, 1] == one(T) && γ[2, 3] == T(2500) && eltype(γ) == T
-        @test DRTools._median(T[3, 1, 2]) == 2 && DRTools._median(T[4, 1, 3, 2]) == T(2.5)
+        @test DynamicRelaxationTools._median(T[3, 1, 2]) == 2 && DynamicRelaxationTools._median(T[4, 1, 3, 2]) == T(2.5)
     end
 
     @testset "no allocation, type stability ($T)" for T in (Float64, Float32)

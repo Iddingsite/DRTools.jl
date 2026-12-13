@@ -1,5 +1,5 @@
 """
-    DRTools
+    DynamicRelaxationTools
 
 Tools for dynamic relaxation (DR) solvers: matrix-free estimates of the extreme eigenvalues of the (preconditioned)
 operator, from nothing but the residual function.
@@ -26,7 +26,7 @@ Each has an in-place form (`probe!`, `diagonal_preconditioner!`, `λmax_gershgor
 preallocated workspace ([`ProbeWorkspace`](@ref), [`LanczosWorkspace`](@ref)) and does not allocate on the CPU (on
 GPUs: only the small device buffers of the reductions), for repeated calls inside a solver.
 """
-module DRTools
+module DynamicRelaxationTools
 
 using KernelAbstractions, LinearAlgebra
 import KernelAbstractions as KA

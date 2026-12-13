@@ -1,7 +1,7 @@
-# DRTools.jl
+# DynamicRelaxationTools.jl
 
-[![Docs (dev)](https://img.shields.io/badge/docs-dev-blue.svg)](https://tduretz.github.io/DRTools.jl/dev/)
-[![CI](https://github.com/tduretz/DRTools.jl/actions/workflows/CI.yml/badge.svg)](https://github.com/tduretz/DRTools.jl/actions/workflows/CI.yml)
+[![Docs (dev)](https://img.shields.io/badge/docs-dev-blue.svg)](https://tduretz.github.io/DynamicRelaxationTools.jl/dev/)
+[![CI](https://github.com/tduretz/DynamicRelaxationTools.jl/actions/workflows/CI.yml/badge.svg)](https://github.com/tduretz/DynamicRelaxationTools.jl/actions/workflows/CI.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 Tools for dynamic relaxation (DR) solvers. They compute the Jacobi preconditioner and the largest eigenvalue of the
@@ -21,13 +21,13 @@ coefficients. These quantities set the DR iteration parameters, for example the 
 
 ```julia
 using Pkg
-Pkg.add(url="https://github.com/tduretz/DRTools.jl")
+Pkg.add(url="https://github.com/tduretz/DynamicRelaxationTools.jl")
 ```
 
 ## Quick start
 
 ```julia
-using DRTools
+using DynamicRelaxationTools
 
 # -u'' = 1 on (0, 1), u(0) = u(1) = 0: 3-point stencil on the n interior nodes, R = A x - b
 function residual!(R, x, b, h)
@@ -83,7 +83,7 @@ end
 invalidate!(p)    # after an outer update that changes R (e.g. a Powell-Hestenes pressure update)
 ```
 
-See the [user guide](https://tduretz.github.io/DRTools.jl/dev/guide/) for outer loops, several blocks of unknowns
+See the [user guide](https://tduretz.github.io/DynamicRelaxationTools.jl/dev/guide/) for outer loops, several blocks of unknowns
 and the choice between the two modes.
 
 ## Powell-Hestenes outer loops
@@ -100,7 +100,7 @@ for itPH in 1:itPH_max
 end
 ```
 
-[`ph_penalty`](https://tduretz.github.io/DRTools.jl/dev/api/) sets a local penalty, so every pressure mode converges at
+[`ph_penalty`](https://tduretz.github.io/DynamicRelaxationTools.jl/dev/api/) sets a local penalty, so every pressure mode converges at
 the same rate, with no tuning factor per problem. It matches or beats hand-tuned scalar penalties on five of six 2D
 examples (e.g. 11.9 instead of 56.2 iterations per grid point for a compressible inclusion), and is 17 % slower on the
 sixth. The balanced inner solves avoid
@@ -139,15 +139,15 @@ l  = λmax_lanczos!(lw, residual!, R, x, args...; mask, D=pc.D, k=5, v0=l.u, bou
 
 `w` is the half-width of the stencil, in grid indices. The default `period = 3` is exact for the diagonal when
 `w ≤ 2` and for the row sums when `w = 1`. A too small period is not detected and can make the Gershgorin value fall
-below λmax. See the [user guide](https://tduretz.github.io/DRTools.jl/dev/guide/).
+below λmax. See the [user guide](https://tduretz.github.io/DynamicRelaxationTools.jl/dev/guide/).
 
 ## Documentation
 
-- [User guide](https://tduretz.github.io/DRTools.jl/dev/guide/): the residual contract, ghost cells, masks, the
+- [User guide](https://tduretz.github.io/DynamicRelaxationTools.jl/dev/guide/): the residual contract, ghost cells, masks, the
   colouring period, backends and precision, and use in a DR loop
-- [Method](https://tduretz.github.io/DRTools.jl/dev/method/): probing, Gershgorin and Lanczos, and what the
+- [Method](https://tduretz.github.io/DynamicRelaxationTools.jl/dev/method/): probing, Gershgorin and Lanczos, and what the
   estimates guarantee
-- [Validation](https://tduretz.github.io/DRTools.jl/dev/validation/): all test problems and their results
+- [Validation](https://tduretz.github.io/DynamicRelaxationTools.jl/dev/validation/): all test problems and their results
 
 ## Validation
 
@@ -165,14 +165,6 @@ The test suite (`test/`, own environment) compares every estimator with exact re
 julia --project -e 'using Pkg; Pkg.test()'                        # tests
 julia --project=docs -e 'using Pkg; Pkg.instantiate()'; julia --project=docs docs/make.jl   # docs, docs/build
 ```
-
-## Next
-
-- λmin is estimated during the DR iterations (Rayleigh quotient of the last increment, `update_dr_parameters!`).
-  Lanczos also returns a Ritz estimate `θmin`, but at the low end of the spectrum it needs ~1.5√κ steps, as many as
-  a good part of the solve: use it as a reference, not inside the DR loop. A Rayleigh–Ritz estimate over a window of
-  increments was tested: better early estimates, but no consistent reduction of the iteration count.
-- Use in DR codes.
 
 ## License
 

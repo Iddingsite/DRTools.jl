@@ -1,9 +1,9 @@
 [deps]
-DRTools = "c2778373-d352-4825-9be9-4e13c61f0902"
+DynamicRelaxationTools = "c2778373-d352-4825-9be9-4e13c61f0902"
 Documenter = "e30172f5-a6a5-5a46-863b-614d45cd2de4"
 
 [sources]
-DRTools = {path = ".."}
+DynamicRelaxationTools = {path = ".."}
 
 [compat]
 Documenter = "1"

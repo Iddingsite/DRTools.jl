@@ -1,7 +1,7 @@
 # API
 
 ```@docs
-DRTools
+DynamicRelaxationTools
 ```
 
 ## Estimators
@@ -66,6 +66,6 @@ Helpers and KernelAbstractions kernels, not exported. A field is an array or a t
 internally as a tuple of components.
 
 ```@autodocs
-Modules = [DRTools]
+Modules = [DynamicRelaxationTools]
 Public  = false
 ```
