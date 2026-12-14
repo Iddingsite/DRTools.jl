@@ -270,3 +270,36 @@ was best.
 - AR-DR needs no λmin. It is the more robust choice when λmin is poorly estimated (strongly nonlinear problems,
   short inexact solves inside an outer loop). Test the restart often: `nrestart = 1–10`. Rare tests
   (`nrestart ≳ 20`) let the momentum run against the residual and can stall or diverge.
+
+## Initial guesses in time loops
+
+A time loop solves one problem per step, and the plain solver starts each solve from the previous step's solution.
+Extrapolating the last two or three solutions, as the predictor of implicit ODE solvers, gives a better start
+(see [Method](method.md)):
+
+```julia
+y  = (Vx_interior, Vy_interior, P)        # what is carried from one step to the next (views allowed)
+ex = Extrapolation(y; p=2)            # linear extrapolation: one extra copy of y
+for step in 1:nt
+    step > 1 && extrapolate!(y, ex; Δt)       # y: last converged solution → guess, in place (Δt: the new step)
+    # update the history variables of the step (old stress, old pressure, ...), then the DR solve
+    converged || reset_extrapolation!(ex)     # a failed step is not used for extrapolation
+end
+```
+
+- **Variable time steps.** Pass the new step `Δt` at every call (or at none, for equal steps): the weights are
+  those of the Lagrange polynomial at the actual times; for `p = 2`, `ŷ = y_{k-1} + r (y_{k-1} - y_{k-2})`,
+  `r = Δt_k/Δt_{k-1}`. A step larger than `rmax` (default 2) times the previous one is not extrapolated: the
+  errors of the past solutions would be amplified by `1 + 2r`.
+- **Order: match the time scheme.** As in BDF codes, the predictor of a scheme of order `q` uses `q + 1` solutions.
+  `p = 2` (linear, default) for backward Euler, the first-order scheme of most geodynamic codes; `p = 3`
+  (quadratic) for second-order schemes (BDF2, Crank-Nicolson). A higher order than the scheme does not make the
+  time integration more accurate (the solve sets the accuracy).
+- **The stopping test decides what a better guess is worth.** If the tolerance is relative to the initial residual
+  of each step, a better guess only lowers that residual and raises the bar. Use a scale that does not depend on the
+  guess, for example a characteristic force density (a characteristic stress over a characteristic length, with an
+  RMS norm) or the loads of the step; the choice is the user's.
+- **What to predict.** The unknowns that converge within the step (velocity, and the Powell-Hestenes pressure after
+  its last update), not the history variables. Quantities that switch on and off, such as a plastic multiplier, are
+  recomputed from the guess.
+- **Cost.** `p - 1` copies of `y`; one fused pass per step (the guess and the update of the history together).
