@@ -168,6 +168,31 @@ evaluations, linear extrapolation / previous solution:
 - With strain softening, the two runs can follow different (non-unique) solutions for a few steps; the bands are the
   same. A step that fails from the guess is restarted from the previous solution ([`restore_previous!`](@ref)).
 
+## Stopping criteria
+
+`test/test_stopping.jl` checks [`StoppingCriterion`](@ref), [`set_reference!`](@ref), [`reset_reference!`](@ref) and
+[`residual_error!`](@ref): the measures and their combination, tuples of fields with a scale per field, masks,
+references given as norms, argument checks and JLArrays. It also solves the 1D Poisson prototype (coefficient
+contrast 100, Dirichlet values 1 and 2, zero initial guess) by DR at several resolutions. Each measure is compared
+with the true error, against the direct solution. Tolerance 10⁻⁶, DR iterations / relative error of the solution
+at the stop:
+
+| ncx | `:rel` | `:abs`, scale `kc uc/L²` | `:abs`, scale `kc uc/Δx²` | `:est` |
+|---|---|---|---|---|
+| 100 | 1382 / 1.1e-4 | 2827 / 2.8e-8 | 1364 / 3.7e-4 | 2798 / 6.2e-7 |
+| 400 | 5115 / 1.4e-3 | 11219 / 1.3e-8 | 4583 / 6.6e-3 | 11196 / 8.6e-8 |
+| 1600 | 17056 / 1.2e-2 | 93396 / 3.8e-8 | 11211 / 1.0e-1 | 45813 / 7.6e-7 |
+
+- The relative measure stops early because the initial residual sits at the boundaries; its error grows with
+  resolution. With a smooth source term and zero Dirichlet values instead, it is consistent (1.2e-6 at all
+  resolutions).
+- The scaled absolute measure and the estimate give a resolution-independent error with `O(n)` iterations. The
+  scale built on the grid spacing is satisfied without converging. At 1600 cells the absolute measure approaches
+  the round-off floor of the residual, `≈ ε_mach kc uc/Δx² · contrast`, hence the extra iterations. The estimate
+  is not affected.
+- With the data multiplied by 10⁶, the plain RMS (`scale = 1`) is never met, while the scaled RMS and the estimate
+  stop at the same iteration as before.
+
 ## GPU code paths
 
 `test/test_gpu_jlarrays.jl` runs the GPU code paths with [JLArrays](https://github.com/JuliaGPU/GPUArrays.jl), the

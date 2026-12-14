@@ -63,6 +63,15 @@ restore_previous!
 lagrange_weights
 ```
 
+## Stopping criteria
+
+```@docs
+StoppingCriterion
+set_reference!
+reset_reference!
+residual_error!
+```
+
 ## Workspaces
 
 ```@docs

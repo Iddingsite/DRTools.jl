@@ -303,3 +303,49 @@ end
   its last update), not the history variables. Quantities that switch on and off, such as a plastic multiplier, are
   recomputed from the guess.
 - **Cost.** `p - 1` copies of `y`; one fused pass per step (the guess and the update of the history together).
+
+## Stopping criteria
+
+[`StoppingCriterion`](@ref) gives a common stopping test from the residual. For each field (e.g. `(Rx, Ry, Rp)`) it
+computes the selected measures and takes the maximum over the fields of their minimum:
+
+```julia
+sc = StoppingCriterion(; tol=1e-6, measures=(:rel, :abs), scale=(σc/Lc, σc/Lc, Vc/Lc))
+for step in 1:nt
+    residual!(R, x, args...)              # at the previous solution, before extrapolate!
+    set_reference!(sc, R)                 # reference of the relative measure, independent of the guess
+    step > 1 && extrapolate!(y, ex)
+    for iter in 1:itmax
+        residual!(R, x, args...)
+        # ... DR update ...
+        if mod(iter, nout) == 0
+            residual_error!(sc, R)        # sc.err, sc.converged, per field: sc.rel, sc.abs
+            sc.converged && break
+        end
+    end
+end
+```
+
+- **Relative and absolute, the first met.** The default `(:rel, :abs)` stops a field when `‖R‖/‖R⁰‖ ≤ tol` or
+  `rms(R)/s ≤ tol`. A relative test alone depends on the reference: it stops too early when the initial residual is
+  concentrated (boundary conditions applied to a zero guess; the more so at high resolution), and it cannot be met
+  when the reference is already small (a good initial guess). An absolute test alone depends on units.
+- **RMS norm.** `rms(R) = ‖R‖/√N` does not grow with the number of unknowns `N`: the same tolerance gives the same
+  accuracy at every resolution, while the plain 2-norm becomes stricter with refinement (and eventually unreachable
+  in floating point).
+- **Characteristic scale `s`: built on the domain, not the grid.** For an FD residual in strong form, `s` is the
+  magnitude of the equation's terms with the characteristic length of the problem (the domain size, or the size of
+  the structures that drive the flow): `σc/Lc` for a momentum balance (`σc = 2ηc ε̇c`), `Vc/Lc = ε̇c` for continuity,
+  `kc uc/Lc²` for diffusion. The absolute measure is then about the relative error of the solution in its smooth
+  part (see [Method](method.md)). With the grid spacing instead of `Lc`, the scale grows with refinement and the test
+  is satisfied without converging. With `scale = 1`, the plain RMS is consistent only for equations
+  non-dimensionalised by these scales.
+- **Error estimate `:est`.** `rms(D⁻¹R)/(λmin rms(x))` estimates the relative error of the solution from the slowest
+  mode, with the λmin tracked by λ-based damping: no scale to choose, units and resolution drop out. Pass
+  `residual_error!(sc, R; x, P, λmin=dr.λmin)`. It is `Inf` (not used) while λmin is unknown (AR-DR, early
+  iterations): combine it with `:rel` or `:abs`. It is meant for single (linearised) solves: inside a
+  Powell-Hestenes loop, λmin belongs to the penalised operator and the estimate measures the inner solve only.
+- **Outer loops.** The references of the Powell-Hestenes loops are norms of residuals without the penalty term:
+  pass them as numbers, `set_reference!(sc, (nRx, nRy, nRp))`. Fields that are not DR unknowns (the pressure
+  residual) have no preconditioner: use `:rel`/`:abs` for them.
+- **Masks.** `residual_error!(sc, R; mask)` excludes fixed entries from norms and counts.
