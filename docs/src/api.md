@@ -53,6 +53,16 @@ Relaxation
 relax!
 ```
 
+## Initial guesses in time loops
+
+```@docs
+Extrapolation
+extrapolate!
+reset_extrapolation!
+restore_previous!
+lagrange_weights
+```
+
 ## Workspaces
 
 ```@docs

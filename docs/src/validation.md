@@ -131,6 +131,43 @@ On the 800-cell version of [AutoTuningGMD](https://github.com/tduretz/AutoTuning
 `θ = 0.5` reduces the AR-DR iteration count from 42 500 to 20 300. With λ-based damping and `θ = 0.2`, it goes from
 81 400 to 33 500.
 
+## Initial guesses in time loops
+
+`test/test_extrapolation.jl` checks [`Extrapolation`](@ref), [`extrapolate!`](@ref), [`reset_extrapolation!`](@ref)
+and [`restore_previous!`](@ref):
+
+- the weights ([`lagrange_weights`](@ref)), and exact guesses on linear (`p = 2`) and quadratic (`p = 3`)
+  trajectories, with equal and with variable time steps;
+- the lower order while the history is short, the bound `rmax` on the step ratio, the reset after a failed step and
+  the restart from the previous solution;
+- tuples of fields of different sizes, views of ghost-padded arrays, masks, Float32;
+- size checks, and the rule that `Δt` is given at every call or at none;
+- JLArrays in Float32 and Float64, no allocation and type stability;
+- a sequence of 12 steady problems whose data vary smoothly with a parameter t (no time derivative: a viscous
+  Stokes or Poisson problem re-solved as its loads change), solved by AR-DR. On the 2D Stokes prototype (boundary
+  velocity varying with t), the linear guess reaches the same accuracy as the previous solution with 0.88 times its DR
+  iterations; on a Q1 and a Q2 finite-element mesh (Poisson, 16 × 16 elements, coefficient contrast 100, load and
+  Dirichlet values varying with t), 0.95 and 0.92 times, and 0.79 and 0.77 for the quadratic guess. The gain is set by the change
+  of the solution per step relative to the tolerance, not by the discretization.
+
+### Visco-elasto-viscoplastic shear bands
+
+The shear band problem of the GMD article (Sect. 7.3), solved with DRTools (script not part of the package): AR-DR at
+its fastest setting, 50 backward Euler steps, each solved to 10⁻⁶ on a scale independent of the guess. Residual
+evaluations, linear extrapolation / previous solution:
+
+| case | 124 × 62 | 248 × 124 |
+|---|---|---|
+| one inclusion | 0.53 | 0.54 |
+| ten inclusions | 0.71 | 0.67 |
+| one inclusion, strain softening | 0.79 | 0.78 |
+
+- Both runs agree with a run converged to 10⁻¹⁰ within three times the error of the plain run.
+- The gain comes once the bands are established (0.44 over steps 21–50); it holds for smaller time steps and with
+  damping by λmin instead of AR-DR (same ratios within 0.02).
+- With strain softening, the two runs can follow different (non-unique) solutions for a few steps; the bands are the
+  same. A step that fails from the guess is restarted from the previous solution ([`restore_previous!`](@ref)).
+
 ## GPU code paths
 
 `test/test_gpu_jlarrays.jl` runs the GPU code paths with [JLArrays](https://github.com/JuliaGPU/GPUArrays.jl), the
@@ -143,3 +180,8 @@ meshes (collocated and staggered, up to 64³ cells, three velocity fields of dif
 The probed diagonal and Gershgorin bounds matched an independent implementation exactly, and the Lanczos estimates
 agreed to 0.1 %. For these operators, `period = 3` gives the exact diagonal in 83 residual evaluations, whereas the
 row sums need 1031 (`period = 7`), and the Gershgorin bound is 1.5–3.3 times λmax.
+
+[`extrapolate!`](@ref) was checked on the same GPU (Apple M4 Max, Metal, Float32, private storage so that scalar
+indexing is impossible): exact linear and quadratic guesses on two fields of different sizes, variable time steps,
+views of a ghost-padded array with a mask (ghost and fixed entries untouched), [`restore_previous!`](@ref). One call
+with `p = 2` on two 2048 × 2048 fields takes 0.40 ms (16 bytes per entry, about 330 GB/s).

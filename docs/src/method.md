@@ -76,6 +76,35 @@ number of iterations since the last restart, with the step `α_k = Δτ²(1 + β
 momentum. The iteration restarts (`k = 1`, `β = 0`) when the momentum no longer points along the descent direction,
 `-s Rᵀ ∂u∂τ < 0` (O'Donoghue and Candès, 2015). It needs λmax only.
 
+## Initial guesses from past solutions
+
+In a time loop, the solution of step `k` is close to those of the previous steps. As in the predictor of implicit
+ODE solvers (BDF; Hairer and Wanner, 1996), the polynomial through the last `p` solutions,
+evaluated at the new time, is a better starting point than the previous solution alone. With equally spaced steps
+it is a fixed combination, `ŷ_k = Σᵢ ωᵢ y_{k-i}`, with `ωᵢ = (-1)^(i-1) C(p, i)` the Lagrange basis polynomials at the
+new time: `2y_{k-1} - y_{k-2}` for `p = 2` (the predictor of backward Euler, BDF1), `3y_{k-1} - 3y_{k-2} + y_{k-3}` for
+`p = 3` (the predictor of BDF2). With variable steps the weights follow from the actual times; for `p = 2`,
+`ŷ = y_{k-1} + r (y_{k-1} - y_{k-2})`, `r = Δt_k/Δt_{k-1}`.
+
+For a smooth trajectory the error of the guess is `O(Δtᵖ)` instead of `O(Δt)`, but the errors of the past solutions,
+each converged only to the tolerance, are amplified by `Σ|ωᵢ|` (`2ᵖ - 1` with equal steps, `1 + 2r` for `p = 2`):
+low orders, and a bound `rmax` on the step ratio (a safeguard of the extrapolation itself; implicit ODE solvers
+limit the step ratio for step-size control, CVODE to 10). A time
+scheme of first order (backward Euler, as in most geodynamic codes) needs no more than the linear predictor; a
+second-order scheme (BDF2, Crank-Nicolson) takes the quadratic one, as in BDF codes, where the predictor of order
+`q` uses `q + 1` solutions.
+
+The discretized equations of geodynamic models are differential-algebraic (DAE) rather than ODEs: in a
+visco-elastic model the time derivative is carried by the stresses, while velocity and pressure satisfy algebraic
+equations (momentum balance, and incompressibility, of which the pressure is the multiplier, as in the incompressible
+Navier-Stokes equations, a DAE of index 2); a viscous Stokes problem re-solved after each thermal step is purely
+algebraic, with data that change in time. BDF codes for DAEs predict all components in the same way, algebraic ones
+included (Hairer and Wanner, 1996, Ch. VI–VII): the extrapolation applies to the
+velocity and the pressure as well.
+
+[`extrapolate!`](@ref) forms the guess in place, in one pass that also stores the previous solution: `p - 1` extra
+copies of the fields, no reduction.
+
 ## References
 
 - Y. Zhou, R.-C. Li (2011), Bounding the spectrum of large Hermitian matrices, *Linear Algebra Appl.* 435, 480–493.
@@ -84,3 +113,5 @@ momentum. The iteration restarts (`k = 1`, `β = 0`) when the momentum no longer
 - B. O'Donoghue, E. Candès (2015), Adaptive restart for accelerated gradient schemes, *Found. Comput. Math.* 15,
   715–732.
 - Dynamic relaxation with automatic parameters: [GMD 19, 5343 (2026)](https://gmd.copernicus.org/articles/19/5343/2026/).
+- E. Hairer, G. Wanner (1996), *Solving Ordinary Differential Equations II: Stiff and Differential-Algebraic
+  Problems*, 2nd ed., Springer (BDF methods, predictor, variable step sizes; DAEs, Ch. VI–VII).
