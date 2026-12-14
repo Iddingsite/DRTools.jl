@@ -152,7 +152,7 @@ and [`restore_previous!`](@ref):
 
 ### Visco-elasto-viscoplastic shear bands
 
-The shear band problem of the GMD article (Sect. 7.3), solved with DRTools (script not part of the package): AR-DR at
+The shear band problem of the GMD article (Sect. 7.3), solved with DynamicRelaxationTools (script not part of the package): AR-DR at
 its fastest setting, 50 backward Euler steps, each solved to 10⁻⁶ on a scale independent of the guess. Residual
 evaluations, linear extrapolation / previous solution:
 

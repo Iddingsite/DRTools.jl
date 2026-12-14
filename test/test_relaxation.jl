@@ -215,7 +215,7 @@ end
         R, R0, d, P, m = V(), V(), V(), V(), JLArray(ones(T, 4, 5))
         @test (@inferred λmin_rayleigh(R, R0, d, P, T(1); mask=m)) isa T
         @test (@inferred λmin_rayleigh((R,), (R0,), (d,), (P,), T(1))) isa T
-        @test (@inferred DRTools.fdot((R,), (d,))) isa T
+        @test (@inferred DynamicRelaxationTools.fdot((R,), (d,))) isa T
         p = DRParams(T; ardr=true, nrestart=1); set_λmax!(p, 2)
         @inferred update_dr_parameters!(p, R, R0, d, P, 2; mask=m)
     end

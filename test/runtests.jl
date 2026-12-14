@@ -1,8 +1,8 @@
 # Test environment: test/Project.toml. Run: julia --project -e 'using Pkg; Pkg.test()'
-using DRTools, Test, LinearAlgebra
+using DynamicRelaxationTools, Test, LinearAlgebra
 include("fd_prototypes.jl")          # residuals of the DR prototypes (GMD 2026), dense reference Jacobian
 
-@testset "DRTools" begin
+@testset "DynamicRelaxationTools" begin
     include("test_stencils.jl")      # 3-point and 5-point Laplacians, analytical eigenvalues
     include("test_fem_patch.jl")     # 2 × 2 Q1 and Q2 patches, assembled reference
     include("test_allocations.jl")   # in-place functions: no allocation, type-stable
