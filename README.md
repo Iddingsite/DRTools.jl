@@ -117,6 +117,21 @@ Relaxing a strongly nonlinear coefficient instead of recomputing it at every DR 
 count (nonlinear 1D Poisson, AR-DR: 42 500 → 20 300). When the coefficient is relaxed, refresh the diagonal
 preconditioner every few tens of iterations.
 
+## Initial guesses in time loops
+
+```julia
+ex = Extrapolation(y; p=2)            # y = what is carried between steps, e.g. (Vx, Vy, P)
+for step in 1:nt
+    step > 1 && extrapolate!(y, ex; Δt)       # y ← y_{k-1} + r (y_{k-1} - y_{k-2}), r = Δt_k/Δt_{k-1}, in place (one extra copy of y)
+    # DR solve
+end
+```
+
+Linear extrapolation of the last two solutions instead of the previous solution alone (the predictor of implicit
+ODE solvers; `p = 2` for backward Euler, `p = 3` for second-order time schemes): on the visco-elasto-plastic
+shear band problem of the GMD article, about half the DR iterations of the plain solver, for the same solution. See
+the user guide and the validation page.
+
 ## Functions
 
 Each function has an in-place form (`diagonal_preconditioner!`, `probe!`, `λmax_gershgorin!`, `λmax_lanczos!`) that
@@ -136,6 +151,7 @@ l  = λmax_lanczos!(lw, residual!, R, x, args...; mask, D=pc.D, k=5, v0=l.u, bou
 | `λmax_gershgorin` | `max_i G_i / abs(A_ii)`, an upper bound of λmax(D⁻¹A) | as `probe` |
 | `λmax_lanczos` | Ritz value `θ` (lower bound), upper estimates `θ + abs(β_k)` and `θ + abs(β_k z_k)`, Ritz vector `u` | `k + 2` |
 | `update_dr_parameters!` | DR parameters α, β of a `DRParams`: λmin by Rayleigh quotient (damping), or AR-DR | 2 reductions per `nout` (AR-DR: 1 per `nrestart`) |
+| `extrapolate!` | the initial guess of a time step: extrapolation of the previous solutions | 0 (no reduction) |
 
 `w` is the half-width of the stencil, in grid indices. The default `period = 3` is exact for the diagonal when
 `w ≤ 2` and for the row sums when `w = 1`. A too small period is not detected and can make the Gershgorin value fall
