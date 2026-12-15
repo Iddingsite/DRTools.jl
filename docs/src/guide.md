@@ -303,3 +303,59 @@ end
   its last update), not the history variables. Quantities that switch on and off, such as a plastic multiplier, are
   recomputed from the guess.
 - **Cost.** `p - 1` copies of `y`; one fused pass per step (the guess and the update of the history together).
+
+## Stopping criteria
+
+[`StoppingCriterion`](@ref) gives a common stopping test from the residual. For each field (e.g. `(Rx, Ry, Rp)`) it
+computes the selected measures, each divided by its tolerance, and takes the maximum over the fields of their
+minimum (converged when it is ≤ 1):
+
+```julia
+sc = StoppingCriterion(; rtol=1e-6, atol=1e-6, measures=(:rel, :abs), scale=(σc/Lc, σc/Lc, Vc/Lc))
+for step in 1:nt
+    residual!(R, x, args...)              # at the previous solution, before extrapolate!
+    set_reference!(sc, R)                 # reference of the relative measure, independent of the guess
+    step > 1 && extrapolate!(y, ex)
+    for iter in 1:itmax
+        residual!(R, x, args...)
+        # ... DR update ...
+        if mod(iter, nout) == 0
+            residual_error!(sc, R)        # sc.err, sc.converged, per field: sc.rel, sc.abs
+            sc.converged && break
+        end
+    end
+end
+```
+
+- **Relative and absolute, the first met.** The default `(:rel, :abs)` stops a field when `‖R‖/‖R⁰‖ ≤ rtol` or
+  `rms(R)/s ≤ atol`, as `‖R‖ ≤ max(rtol ‖R⁰‖, atol)` in PETSc. `atol` also applies to `:est`; a tolerance of `0`
+  switches its measures off. The relative test cannot be met when the reference is already small (a good initial
+  guess): the absolute test then stops. An absolute test alone depends on units.
+
+!!! warning "The relative measure depends on where the initial residual sits"
+    The first measure met stops the solve, so the default is only as strict as `:rel`. When the initial residual is
+    concentrated in a few cells (boundary values applied to a zero guess, a localised forcing), `‖R⁰‖` is dominated
+    by these cells and `‖R‖/‖R⁰‖ ≤ rtol` is met long before the solution has converged, increasingly so with
+    resolution: on the 1D Poisson test with `rtol = 1e-6`, the relative error of the solution at the stop grows from
+    1e-4 (100 cells) to 1e-2 (1600 cells), see [Validation](validation.md). For such problems, lower `rtol` (e.g.
+    `rtol = 1e-12`, the scaled absolute test then decides), use `measures = :abs` with a characteristic `scale`, or
+    take the reference at a previous solution (time steps, outer iterations), as above.
+- **RMS norm.** `rms(R) = ‖R‖/√N` does not grow with the number of unknowns `N`: the same tolerance gives the same
+  accuracy at every resolution, while the plain 2-norm becomes stricter with refinement (and eventually unreachable
+  in floating point).
+- **Characteristic scale `s`: built on the domain, not the grid.** For an FD residual in strong form, `s` is the
+  magnitude of the equation's terms with the characteristic length of the problem (the domain size, or the size of
+  the structures that drive the flow): `σc/Lc` for a momentum balance (`σc = 2ηc ε̇c`), `Vc/Lc = ε̇c` for continuity,
+  `kc uc/Lc²` for diffusion. The absolute measure is then about the relative error of the solution in its smooth
+  part (see [Method](method.md)). With the grid spacing instead of `Lc`, the scale grows with refinement and the test
+  is satisfied without converging. With `scale = 1`, the plain RMS is consistent only for equations
+  non-dimensionalised by these scales.
+- **Error estimate `:est`.** `rms(D⁻¹R)/(λmin rms(x))` estimates the relative error of the solution from the slowest
+  mode, with the λmin tracked by λ-based damping: no scale to choose, units and resolution drop out. Pass
+  `residual_error!(sc, R; x, P, λmin=dr.λmin)`. It is `Inf` (not used) while λmin is unknown (AR-DR, early
+  iterations): combine it with `:rel` or `:abs`. It is meant for single (linearised) solves: inside a
+  Powell-Hestenes loop, λmin belongs to the penalised operator and the estimate measures the inner solve only.
+- **Outer loops.** The references of the Powell-Hestenes loops are norms of residuals without the penalty term:
+  pass them as numbers, `set_reference!(sc, (nRx, nRy, nRp))`. Fields that are not DR unknowns (the pressure
+  residual) have no preconditioner: use `:rel`/`:abs` for them.
+- **Masks.** `residual_error!(sc, R; mask)` excludes fixed entries from norms and counts.

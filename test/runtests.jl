@@ -12,4 +12,5 @@ include("fd_prototypes.jl")          # residuals of the DR prototypes (GMD 2026)
     include("test_powell_hestenes.jl")  # Powell-Hestenes: inexact inner solves, penalty parameter
     include("test_nonlinear.jl")     # relaxation of nonlinear quantities
     include("test_extrapolation.jl")    # initial guesses across time steps (Lagrange extrapolation, SHARP test)
+    include("test_stopping.jl")      # stopping criteria: relative, absolute (RMS, scaled), error estimate
 end

@@ -132,6 +132,22 @@ ODE solvers; `p = 2` for backward Euler, `p = 3` for second-order time schemes):
 shear band problem of the GMD article, about half the DR iterations of the plain solver, for the same solution. See
 the user guide and the validation page.
 
+## Stopping criteria
+
+```julia
+sc = StoppingCriterion(; rtol=1e-6, atol=1e-6, measures=(:rel, :abs), scale=(σc/Lc, σc/Lc, Vc/Lc))  # scale per field
+residual_error!(sc, (Rx, Ry, Rp))      # maxᵢ min(‖Rᵢ‖/(rtol ‖Rᵢ⁰‖), rms(Rᵢ)/(atol sᵢ)); sc.converged = err ≤ 1
+```
+
+Relative or absolute residual, whichever is met first, per field, with separate tolerances (as PETSc's
+`‖R‖ ≤ max(rtol ‖R⁰‖, atol)`). The absolute measure uses the RMS norm
+(resolution independent) divided by a characteristic magnitude of the equation built on the domain length, which
+makes it an estimate of the relative error of the solution. `measures=(:rel, :est)` instead estimates that error
+from the λmin of λ-based damping, with no scale to choose. On the 1D Poisson test, the relative measure alone stops
+with errors growing from 1e-4 to 1e-2 between 100 and 1600 cells; the scaled RMS and the estimate give the same error
+at every resolution. Since the first measure met stops the solve, the default inherits this weakness when the
+initial residual is concentrated (boundary values on a zero guess): lower `rtol` or use `measures = :abs` there.
+
 ## Functions
 
 Each function has an in-place form (`diagonal_preconditioner!`, `probe!`, `λmax_gershgorin!`, `λmax_lanczos!`) that

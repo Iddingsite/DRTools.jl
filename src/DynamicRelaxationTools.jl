@@ -21,6 +21,8 @@ included.
   parameter from the viscosity field
 - [`Relaxation`](@ref), [`relax!`](@ref): linear or exponential relaxation of nonlinear quantities between DR
   iterations
+- [`StoppingCriterion`](@ref), [`residual_error!`](@ref): stopping tests combining relative and absolute (RMS,
+  scaled) residuals, or an estimate of the solution error
 - [`Extrapolation`](@ref), [`extrapolate!`](@ref): initial guesses in time loops, extrapolation of the previous
   solutions (the predictor of implicit ODE solvers)
 
@@ -41,6 +43,7 @@ include("lanczos.jl")
 include("relaxation.jl")
 include("powell_hestenes.jl")
 include("nonlinear.jl")
+include("stopping.jl")
 include("extrapolation.jl")
 
 export probe, diagonal_preconditioner, λmax_gershgorin, λmax_lanczos
@@ -49,6 +52,7 @@ export DRParams, set_λmax!, set_λmin!, invalidate!, reset_ardr!, update_dr_par
 export dr_coefficients, ardr_coefficients, λmin_rayleigh, zeros_like
 export PHControl, ph_begin!, ph_check!, ph_penalty, ph_penalty!
 export Relaxation, relax!
+export StoppingCriterion, set_reference!, reset_reference!, residual_error!
 export lagrange_weights, Extrapolation, extrapolate!, reset_extrapolation!, restore_previous!
 
 end

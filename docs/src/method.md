@@ -105,6 +105,28 @@ velocity and the pressure as well.
 [`extrapolate!`](@ref) forms the guess in place, in one pass that also stores the previous solution: `p - 1` extra
 copies of the fields, no reduction.
 
+## Stopping criteria
+
+For a linear problem `A x = b` the error `e = x - x*` and the residual satisfy `R = s A e`. Two facts set the stopping
+test:
+
+- **Norm.** For a residual in strong form (FD, values per unknown), the entries of `R` have the units of the equation
+  and do not depend on the grid, but `‖R‖₂` grows as `√N`. The RMS norm `‖R‖/√N` is the discrete `L²` norm (up to
+  the domain measure) and is resolution independent.
+- **Scale.** Late in the iterations the error is dominated by the slowest mode, smooth on the scale of the domain:
+  `A e ≈ λ₁ e` with `λ₁ ~ kc/Lc²` (diffusion) or `ηc/Lc²` (momentum). Hence `rms(e)/uc ≈ rms(R) Lc²/(kc uc)` for
+  diffusion, `rms(e)/Vc ≈ rms(R) Lc/σc` for momentum (`σc = ηc Vc/Lc`): the absolute measure with the characteristic
+  scale of the domain is an estimate of the relative error of the solution. The grid spacing would correspond to
+  the fastest modes, which are damped first; it is not the scale of the remaining error.
+
+The same argument with the preconditioned operator, whose smallest eigenvalue λmin is tracked by the Rayleigh
+quotient of λ-based damping, gives an estimate that needs no characteristic scale:
+
+    e ≈ D⁻¹R / λmin,    rel. error ≈ rms(D⁻¹R) / (λmin rms(x)).
+
+Since λmin is approached from above and the residual still holds faster modes, the estimate is conservative (in the
+tests, the true error is 1 to 15 times smaller than the estimate).
+
 ## References
 
 - Y. Zhou, R.-C. Li (2011), Bounding the spectrum of large Hermitian matrices, *Linear Algebra Appl.* 435, 480–493.
