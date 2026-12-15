@@ -174,7 +174,7 @@ evaluations, linear extrapolation / previous solution:
 [`residual_error!`](@ref): the measures and their combination, tuples of fields with a scale per field, masks,
 references given as norms, argument checks and JLArrays. It also solves the 1D Poisson prototype (coefficient
 contrast 100, Dirichlet values 1 and 2, zero initial guess) by DR at several resolutions. Each measure is compared
-with the true error, against the direct solution. Tolerance 10⁻⁶, DR iterations / relative error of the solution
+with the true error, against the direct solution. Tolerance 10⁻⁶ (`rtol` for `:rel`, `atol` for the others), DR iterations / relative error of the solution
 at the stop:
 
 | ncx | `:rel` | `:abs`, scale `kc uc/L²` | `:abs`, scale `kc uc/Δx²` | `:est` |
@@ -190,6 +190,8 @@ at the stop:
   scale built on the grid spacing is satisfied without converging. At 1600 cells the absolute measure approaches
   the round-off floor of the residual, `≈ ε_mach kc uc/Δx² · contrast`, hence the extra iterations. The estimate
   is not affected.
+- The default `(:rel, :abs)` stops at the first measure met, here the relative one: it has the error of the `:rel`
+  column. With `rtol = 10⁻¹², atol = 10⁻⁶`, it stops with the scaled absolute measure.
 - With the data multiplied by 10⁶, the plain RMS (`scale = 1`) is never met, while the scaled RMS and the estimate
   stop at the same iteration as before.
 

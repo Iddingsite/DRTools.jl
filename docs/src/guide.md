@@ -307,10 +307,11 @@ end
 ## Stopping criteria
 
 [`StoppingCriterion`](@ref) gives a common stopping test from the residual. For each field (e.g. `(Rx, Ry, Rp)`) it
-computes the selected measures and takes the maximum over the fields of their minimum:
+computes the selected measures, each divided by its tolerance, and takes the maximum over the fields of their
+minimum (converged when it is ≤ 1):
 
 ```julia
-sc = StoppingCriterion(; tol=1e-6, measures=(:rel, :abs), scale=(σc/Lc, σc/Lc, Vc/Lc))
+sc = StoppingCriterion(; rtol=1e-6, atol=1e-6, measures=(:rel, :abs), scale=(σc/Lc, σc/Lc, Vc/Lc))
 for step in 1:nt
     residual!(R, x, args...)              # at the previous solution, before extrapolate!
     set_reference!(sc, R)                 # reference of the relative measure, independent of the guess
@@ -326,10 +327,19 @@ for step in 1:nt
 end
 ```
 
-- **Relative and absolute, the first met.** The default `(:rel, :abs)` stops a field when `‖R‖/‖R⁰‖ ≤ tol` or
-  `rms(R)/s ≤ tol`. A relative test alone depends on the reference: it stops too early when the initial residual is
-  concentrated (boundary conditions applied to a zero guess; the more so at high resolution), and it cannot be met
-  when the reference is already small (a good initial guess). An absolute test alone depends on units.
+- **Relative and absolute, the first met.** The default `(:rel, :abs)` stops a field when `‖R‖/‖R⁰‖ ≤ rtol` or
+  `rms(R)/s ≤ atol`, as `‖R‖ ≤ max(rtol ‖R⁰‖, atol)` in PETSc. `atol` also applies to `:est`; a tolerance of `0`
+  switches its measures off. The relative test cannot be met when the reference is already small (a good initial
+  guess): the absolute test then stops. An absolute test alone depends on units.
+
+!!! warning "The relative measure depends on where the initial residual sits"
+    The first measure met stops the solve, so the default is only as strict as `:rel`. When the initial residual is
+    concentrated in a few cells (boundary values applied to a zero guess, a localised forcing), `‖R⁰‖` is dominated
+    by these cells and `‖R‖/‖R⁰‖ ≤ rtol` is met long before the solution has converged, increasingly so with
+    resolution: on the 1D Poisson test with `rtol = 1e-6`, the relative error of the solution at the stop grows from
+    1e-4 (100 cells) to 1e-2 (1600 cells), see [Validation](validation.md). For such problems, lower `rtol` (e.g.
+    `rtol = 1e-12`, the scaled absolute test then decides), use `measures = :abs` with a characteristic `scale`, or
+    take the reference at a previous solution (time steps, outer iterations), as above.
 - **RMS norm.** `rms(R) = ‖R‖/√N` does not grow with the number of unknowns `N`: the same tolerance gives the same
   accuracy at every resolution, while the plain 2-norm becomes stricter with refinement (and eventually unreachable
   in floating point).

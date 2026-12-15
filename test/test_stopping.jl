@@ -34,19 +34,19 @@ end
 @testset "Stopping criteria" begin
     @testset "measures and combination" begin
         R  = fill(2.0, 100)                                # ‖R‖ = 20, rms = 2
-        sc = StoppingCriterion(; tol=1e-3)
+        sc = StoppingCriterion()                           # rtol = atol = 1e-6
         set_reference!(sc, 40.0)
-        @test residual_error!(sc, R) ≈ 0.5                 # min(rel = 0.5, abs = 2)
+        @test residual_error!(sc, R) ≈ 0.5e6               # min(rel = 0.5, abs = 2) / tol
         @test sc.rel[1] ≈ 0.5 && sc.abs[1] ≈ 2.0 && sc.est[1] == Inf && !sc.converged
-        sc = StoppingCriterion(; tol=1.0, measures=:abs, scale=4.0)
+        sc = StoppingCriterion(; atol=1.0, measures=:abs, scale=4.0)
         @test residual_error!(sc, R) ≈ 0.5 && sc.converged && sc.rel[1] == Inf
         # Tuple of fields: max over fields of the min over measures, scale per field
-        sc = StoppingCriterion(; scale=(1.0, 10.0))
+        sc = StoppingCriterion(; rtol=1.0, scale=(1.0, 10.0))
         set_reference!(sc, (1.0, 1.0))
         @test residual_error!(sc, (fill(1e-2, 4), fill(1.0, 9))) ≈ 0.1    # field 1: min(0.02, 0.01); field 2: min(3, 0.1)
         @test sc.abs ≈ [1e-2, 0.1] && sc.rel ≈ [0.02, 3.0]
         # Reference from the first residual, reset
-        sc = StoppingCriterion(; measures=:rel)
+        sc = StoppingCriterion(; rtol=1.0, measures=:rel)
         @test residual_error!(sc, fill(3.0, 5)) == 1.0
         @test residual_error!(sc, fill(0.3, 5)) ≈ 0.1
         reset_reference!(sc)
@@ -55,18 +55,33 @@ end
         @test residual_error!(sc, fill(0.3, 5)) ≈ 0.5
         # Mask: excluded entries do not count in norms and sizes
         R = [1.0, 1.0, 1e6, 1.0]; m = [1, 1, 0, 1]
-        sc = StoppingCriterion(; measures=:abs)
+        sc = StoppingCriterion(; atol=1.0, measures=:abs)
         @test residual_error!(sc, R; mask=m) ≈ 1.0
         # Zero reference
-        sc = StoppingCriterion(; measures=:rel); set_reference!(sc, 0.0)
+        sc = StoppingCriterion(; rtol=1.0, measures=:rel); set_reference!(sc, 0.0)
         @test residual_error!(sc, zeros(3)) == 0.0 && residual_error!(sc, ones(3)) == Inf
         # :est: rms(D⁻¹R)/(λmin rms(x)); not used while λmin is unknown
-        sc = StoppingCriterion(; measures=(:abs, :est))
+        sc = StoppingCriterion(; atol=1.0, measures=(:abs, :est))
         @test residual_error!(sc, fill(2.0, 4); x=fill(10.0, 4), P=fill(4.0, 4), λmin=0.1) ≈ 0.5
         @test residual_error!(sc, fill(2.0, 4); x=fill(10.0, 4), P=fill(4.0, 4), λmin=0.0) ≈ 2.0
         @test_throws ArgumentError residual_error!(sc, fill(2.0, 4))
+        # Separate tolerances: rel = 0.5, abs = 2
+        R = fill(2.0, 100)
+        sc = StoppingCriterion(; rtol=0.1, atol=4.0); set_reference!(sc, 40.0)
+        @test residual_error!(sc, R) ≈ 0.5 && sc.converged          # min(0.5/0.1, 2/4)
+        sc = StoppingCriterion(; rtol=1.0, atol=1.0); set_reference!(sc, 40.0)
+        @test residual_error!(sc, R) ≈ 0.5 && sc.converged
+        # A zero tolerance switches its measures off
+        sc = StoppingCriterion(; rtol=0.0, atol=4.0); set_reference!(sc, 40.0)
+        @test residual_error!(sc, R) ≈ 0.5 && sc.rel[1] ≈ 0.5
+        sc = StoppingCriterion(; rtol=1.0, atol=0.0); set_reference!(sc, 40.0)
+        @test residual_error!(sc, R) ≈ 0.5
+        sc = StoppingCriterion(; rtol=0.1, atol=0.0); set_reference!(sc, 40.0)
+        @test residual_error!(sc, R) ≈ 5.0 && !sc.converged
         # Arguments
-        @test_throws ArgumentError StoppingCriterion(; tol=0.0)
+        @test_throws ArgumentError StoppingCriterion(; rtol=-1.0)
+        @test_throws ArgumentError StoppingCriterion(; rtol=0.0)
+        @test_throws ArgumentError StoppingCriterion(; atol=0.0, measures=(:abs, :est))
         @test_throws ArgumentError StoppingCriterion(; measures=(:rel, :foo))
         @test_throws ArgumentError StoppingCriterion(; measures=())
         @test_throws ArgumentError StoppingCriterion(; scale=-1.0)
@@ -75,11 +90,11 @@ end
 
     @testset "JLArrays" begin
         R  = (JLArray(fill(1e-2, 4)), JLArray(fill(1.0, 9)))
-        sc = StoppingCriterion(; scale=(1.0, 10.0), measures=(:rel, :abs, :est))
+        sc = StoppingCriterion(; rtol=1.0, scale=(1.0, 10.0), measures=(:rel, :abs, :est))
         set_reference!(sc, (1.0, 1.0))
         x  = (JLArray(ones(4)), JLArray(ones(9))); P = (JLArray(ones(4)), JLArray(ones(9)))
         @test residual_error!(sc, R; x, P, λmin=1.0) ≈ 0.1
-        sc = StoppingCriterion(; scale=(1.0, 10.0)); set_reference!(sc, (1.0, 1.0))
+        sc = StoppingCriterion(; rtol=1.0, scale=(1.0, 10.0)); set_reference!(sc, (1.0, 1.0))
         @test residual_error!(sc, R; mask=(JLArray([1, 1, 0, 1]), JLArray(ones(Int, 9)))) ≈ 0.1
     end
 
@@ -87,25 +102,29 @@ end
         tol = 1e-6
         # Boundary-driven problem: the initial residual sits at the boundaries, so the relative measure stops early,
         # more so at high resolution; the scaled absolute measure and the error estimate do not depend on it
-        r = [stop_poisson1D(n; sc=StoppingCriterion(; tol, measures=:rel)) for n in (100, 400)]
+        r = [stop_poisson1D(n; sc=StoppingCriterion(; rtol=tol, measures=:rel)) for n in (100, 400)]
         @test r[2].e > 5 * r[1].e && r[2].e > 100 * tol
-        r = [stop_poisson1D(n; sc=StoppingCriterion(; tol, measures=:abs)) for n in (100, 400)]   # kc uc/L² = 1
+        r = [stop_poisson1D(n; sc=StoppingCriterion(; atol=tol, measures=:abs)) for n in (100, 400)]   # kc uc/L² = 1
         @test all(ri -> ri.e < tol, r)
         @test 2.5 < r[2].iter / r[1].iter < 6                                                   # DR: iter ∝ n
-        r = [stop_poisson1D(n; sc=StoppingCriterion(; tol, measures=:est)) for n in (100, 400)]
+        r = [stop_poisson1D(n; sc=StoppingCriterion(; atol=tol, measures=:est)) for n in (100, 400)]
         @test all(ri -> tol / 100 < ri.e < tol, r)              # conservative: e ≤ tol (slowest-mode estimate)
         # Units: data × 10⁶. Plain RMS changes, the scaled RMS and the estimate do not
         s = 1e6
-        a = stop_poisson1D(200; uBC=(W=s, E=2s), sc=StoppingCriterion(; tol, measures=:abs, scale=s))
-        b = stop_poisson1D(200; sc=StoppingCriterion(; tol, measures=:abs))
+        a = stop_poisson1D(200; uBC=(W=s, E=2s), sc=StoppingCriterion(; atol=tol, measures=:abs, scale=s))
+        b = stop_poisson1D(200; sc=StoppingCriterion(; atol=tol, measures=:abs))
         @test a.iter == b.iter
         @test a.e ≈ b.e rtol=1e-4
-        a = stop_poisson1D(200; uBC=(W=s, E=2s), sc=StoppingCriterion(; tol, measures=:est))
-        b = stop_poisson1D(200; sc=StoppingCriterion(; tol, measures=:est))
+        a = stop_poisson1D(200; uBC=(W=s, E=2s), sc=StoppingCriterion(; atol=tol, measures=:est))
+        b = stop_poisson1D(200; sc=StoppingCriterion(; atol=tol, measures=:est))
         @test a.iter == b.iter
         # Default (:rel, :abs): met by the first of the two
-        a = stop_poisson1D(200; sc=StoppingCriterion(; tol))
-        b = stop_poisson1D(200; sc=StoppingCriterion(; tol, measures=:rel))
+        a = stop_poisson1D(200; sc=StoppingCriterion(; rtol=tol))
+        b = stop_poisson1D(200; sc=StoppingCriterion(; rtol=tol, measures=:rel))
         @test a.iter == b.iter
+        # Separate tolerances: a lower rtol leaves the stop to the scaled absolute measure
+        a = stop_poisson1D(400; sc=StoppingCriterion(; rtol=tol^2, atol=tol))
+        b = stop_poisson1D(400; sc=StoppingCriterion(; atol=tol, measures=:abs))
+        @test a.iter == b.iter && a.e < tol
     end
 end

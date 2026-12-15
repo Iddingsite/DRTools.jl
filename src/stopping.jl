@@ -3,7 +3,7 @@
 const STOP_MEASURES = (:rel, :abs, :est)
 
 """
-    sc = StoppingCriterion(; tol=1e-6, measures=(:rel, :abs), scale=1.0)
+    sc = StoppingCriterion(; rtol=1e-6, atol=rtol, measures=(:rel, :abs), scale=1.0)
 
 Stopping test of an iterative solve, from the residual `R` (an array or a tuple of arrays, one per field). For each
 field `i`, the selected measures are:
@@ -21,19 +21,31 @@ field `i`, the selected measures are:
   [`DRParams`](@ref)) in [`residual_error!`](@ref), and the λmin of a single linear(ised) solve: it is `Inf` (not
   used) while `λmin` is not estimated (AR-DR, or before the first estimate).
 
-The error is the maximum over the fields of the minimum over the measures,
+Tolerances: `rtol` for the residual reduction `:rel`, `atol` for `:abs` and `:est` (both estimate the relative error
+of the solution). A tolerance of `0` switches its measures off (never met). Each measure is divided by its tolerance,
+and the error is the maximum over the fields of the minimum over the measures,
 
-    err = maxᵢ minₘ mᵢ,     converged when err ≤ tol,
+    err = maxᵢ minₘ mᵢ/tolₘ,     converged when err ≤ 1,
 
-so the default `(:rel, :abs)` is met by a field when either its relative or its absolute residual is below `tol`:
-the relative test serves when the residual is large (the absolute measure has an arbitrary scale), the absolute test
-when the reference is small or arbitrary (a good initial guess, a nearly converged state).
+so the default `(:rel, :abs)` is met by a field when `‖Rᵢ‖ ≤ rtol ‖Rᵢ⁰‖` or `rms(Rᵢ)/sᵢ ≤ atol` (as
+`‖R‖ ≤ max(rtol ‖R⁰‖, atol)` in PETSc): the relative test serves when the residual is large (the absolute measure
+has an arbitrary scale), the absolute test when the reference is small (a good initial guess, a nearly converged
+state).
 
-Values after [`residual_error!`](@ref): `sc.err`, `sc.converged`, and per field `sc.rel`, `sc.abs`, `sc.est`
-(vectors, `Inf` for unselected measures).
+!!! warning "The relative measure depends on where the initial residual sits"
+    The test stops at the first measure met, so it is only as strict as `:rel`. When the initial residual is
+    concentrated in a few cells (boundary values applied to a zero guess, a localised forcing), `‖R⁰‖` is dominated
+    by these cells and `‖R‖/‖R⁰‖ ≤ rtol` is met long before the solution has converged, increasingly so with
+    resolution (1D Poisson, 1600 cells: relative error 1e-2 of the solution for `rtol = 1e-6`). For such problems,
+    lower `rtol`, or use `measures = :abs` with a characteristic `scale`, or take the reference at a previous
+    solution (time steps, outer iterations).
+
+Values after [`residual_error!`](@ref): `sc.err` (relative to the tolerances), `sc.converged`, and per field
+`sc.rel`, `sc.abs`, `sc.est` (vectors, `Inf` for unselected measures).
 """
 mutable struct StoppingCriterion
-    tol::Float64
+    rtol::Float64
+    atol::Float64
     measures::Tuple{Vararg{Symbol}}
     scale::Union{Float64,Vector{Float64}}
     ref::Vector{Float64}        # reference norms ‖Rᵢ⁰‖ (empty: not set)
@@ -43,19 +55,22 @@ mutable struct StoppingCriterion
     err::Float64
     converged::Bool
 end
-function StoppingCriterion(; tol=1e-6, measures=(:rel, :abs), scale=1.0)
-    tol > 0 || throw(ArgumentError("tol = $tol: tol > 0"))
+function StoppingCriterion(; rtol=1e-6, atol=rtol, measures=(:rel, :abs), scale=1.0)
+    (rtol >= 0 && atol >= 0) || throw(ArgumentError("rtol = $rtol, atol = $atol: tolerances ≥ 0"))
     ms = measures isa Symbol ? (measures,) : Tuple(measures)
     isempty(ms) && throw(ArgumentError("measures: at least one of $STOP_MEASURES"))
     all(in(STOP_MEASURES), ms) || throw(ArgumentError("measures = $ms: a subset of $STOP_MEASURES"))
     sc = scale isa Number ? Float64(scale) : Float64.(collect(scale))
     all(>(0), sc) || throw(ArgumentError("scale = $scale: scale > 0"))
-    return StoppingCriterion(Float64(tol), ms, sc, Float64[], Float64[], Float64[], Float64[], Inf, false)
+    any(m -> (m == :rel ? rtol : atol) > 0, ms) ||
+        throw(ArgumentError("rtol = $rtol, atol = $atol: all selected measures switched off"))
+    return StoppingCriterion(Float64(rtol), Float64(atol), ms, sc, Float64[], Float64[], Float64[], Float64[], Inf, false)
 end
 
 nfields_check(sc::StoppingCriterion, n) =
     sc.scale isa Vector && length(sc.scale) != n &&
     throw(ArgumentError("scale has $(length(sc.scale)) values for $n fields"))
+tolratio(m, tol) = m == 0 ? 0.0 : m / tol            # tol = 0: Inf (measure switched off)
 fieldscale(sc::StoppingCriterion, i) = sc.scale isa Float64 ? sc.scale : sc.scale[i]
 
 """
@@ -90,7 +105,7 @@ reset_reference!(sc::StoppingCriterion) = (empty!(sc.ref); sc.err = Inf; sc.conv
     err = residual_error!(sc::StoppingCriterion, R; mask=nothing, x=nothing, P=nothing, λmin=nothing)
 
 Error of the residual `R` (array or tuple of arrays) for the stopping test `sc` (see [`StoppingCriterion`](@ref)):
-`maxᵢ minₘ mᵢ` over the fields `i` and the selected measures `m`. Sets `sc.err`, `sc.converged = err ≤ sc.tol` and
+`maxᵢ minₘ mᵢ/tolₘ` over the fields `i` and the selected measures `m`. Sets `sc.err`, `sc.converged = err ≤ 1` and
 the per-field measures. If no reference is set, the norms of `R` become the reference. The measure `:est` needs the
 unknowns `x` and the preconditioner `P` (same structure as `R`) and `λmin`. `mask`: entries that are not unknowns
 (nonzero = unknown) are excluded from norms and counts.
@@ -129,12 +144,12 @@ function residual_error!(sc::StoppingCriterion, R; mask=nothing, x=nothing, P=no
     err = 0.0
     for i in 1:n
         e = Inf
-        :rel in sc.measures && (e = min(e, sc.rel[i]))
-        :abs in sc.measures && (e = min(e, sc.abs[i]))
-        :est in sc.measures && (e = min(e, sc.est[i]))
+        :rel in sc.measures && (e = min(e, tolratio(sc.rel[i], sc.rtol)))
+        :abs in sc.measures && (e = min(e, tolratio(sc.abs[i], sc.atol)))
+        :est in sc.measures && (e = min(e, tolratio(sc.est[i], sc.atol)))
         err = max(err, e)
     end
     sc.err = err
-    sc.converged = err <= sc.tol
+    sc.converged = err <= 1
     return err
 end
