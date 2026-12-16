@@ -271,6 +271,46 @@ was best.
   short inexact solves inside an outer loop). Test the restart often: `nrestart = 1–10`. Rare tests
   (`nrestart ≳ 20`) let the momentum run against the residual and can stall or diverge.
 
+## FSAI preconditioner
+
+[`fsai_preconditioner!`](@ref) builds `M = GᵀG ≈ A⁻¹`, with `G` lower triangular on the same-field pattern of each
+unknown: itself and its lower neighbour in each direction (W; W, S; W, S, B in 1D, 2D, 3D). The coefficients have a
+closed form from the diagonal and these couplings, which one colour probing gives (the cost of
+[`diagonal_preconditioner!`](@ref) with `period = 3`). Applying `M` takes two stencil kernels per field, matrix-free,
+on any backend. It replaces `P` in the DR loop:
+
+```julia
+M  = FSAIPreconditioner(R, x)                              # once
+f  = fsai_preconditioner!(M, residual!, R, x, args...; mask)
+lw = LanczosWorkspace(R, x; k=20)
+dr = DRParams(; s=f.s, nout=100)                           # or ardr = true
+set_λmax!(dr, λmax_lanczos!(lw, residual!, R, x, args...; mask, M, k=20).λmax)
+for iter in 1:itmax
+    residual!(R, x, args...)
+    update_dr_parameters!(dr, R, R0, ∂x∂τ, M, iter; mask)  # λmin from the Rayleigh quotient in the M⁻¹ norm, or AR-DR
+    dr_update!(x, ∂x∂τ, R, M, dr; mask)                    # ∂x∂τ = β ∂x∂τ - s GᵀG R, x += α ∂x∂τ
+end
+```
+
+- **Requirements.** A symmetric positive definite operator, and a stencil of half-width `w ≤ 1` of each field on
+  itself for the default `period = 3` (wider stencils: `period ≥ 2w + 1`, at a higher probing cost). Couplings between
+  fields (Vx–Vy) are not used. The closed form is the exact FSAI when no field couples to itself diagonally; `f.cdiag`
+  reports the largest diagonal coupling relative to the diagonal (9-point stencils, curvilinear meshes). `M` stays
+  symmetric positive definite either way. A non-positive pivot (operator not positive definite) is an `ArgumentError`.
+- **Rebuilding.** Call `fsai_preconditioner!` again when the operator changes (nonlinear coefficients). The update
+  stays in the unknowns, so the momentum `∂x∂τ` is continuous across rebuilds. The λmin estimate uses the transformed
+  momentum `M.vt` (exact while `G` is unchanged, approximate for a while after a rebuild); zero it with
+  [`reset_momentum!`](@ref) whenever `∂x∂τ` is zeroed.
+- **Cost.** Two kernels per field and iteration (`G R`, then the fused update) instead of one broadcast; on memory-bound
+  GPUs, 5–20 % more time per iteration than Jacobi in the tests below.
+- **When it helps.** FSAI improves the low end of the spectrum: 30–50 % fewer iterations on variable-coefficient
+  Poisson problems, incompressible Stokes with many inclusions, visco-elasto-plastic shear bands and a 3D SBP
+  Stokes problem on a curvilinear mesh (see Validation). It helps little or hurts when the work is dominated by
+  stiff, localised modes that Jacobi already damps fast: in Powell-Hestenes loops whose pressure corrections are
+  jumps at a single inclusion or layer (compressible or two-phase inclusion problems), solved to tight tolerances,
+  FSAI took up to twice as many iterations as Jacobi, although its spectrum was better. Compare both on the problem
+  at hand.
+
 ## Initial guesses in time loops
 
 A time loop solves one problem per step, and the plain solver starts each solve from the previous step's solution.
