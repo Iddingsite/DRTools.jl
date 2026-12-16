@@ -199,7 +199,7 @@ The test suite (`test/`, own environment) compares every estimator with exact re
   [GMD 19, 5343 (2026)](https://gmd.copernicus.org/articles/19/5343/2026/), against the dense Jacobian and the
   hand-derived Gershgorin estimates;
 - the multilevel preconditioners (BPX, V-cycle): exact adjoint transfers, symmetry, DR iterations independent of the
-  resolution on the 1D Poisson and 2D Stokes prototypes;
+  resolution on the 1D Poisson and 2D Stokes prototypes, JLArrays and Metal (Float32);
 - the FSAI preconditioner, against the dense FSAI and in DR solves (30–45 % fewer iterations than Jacobi on the
   prototypes);
 - the GPU code paths, with [JLArrays](https://github.com/JuliaGPU/GPUArrays.jl) in Float32 and Float64;

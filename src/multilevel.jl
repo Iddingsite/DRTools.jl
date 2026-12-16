@@ -189,7 +189,10 @@ function multilevel_preconditioner!(M::MultilevelPreconditioner)
         pc = diagonal_preconditioner!(w.ws, M.residual!, p.Rs, p.xs, p.args...; mask=p.mask, base=:zero)
         mlcopy!(w.D, comps(pc.P))
         M.s[] = pc.s
-        l = λmax_lanczos!(w.lw, M.residual!, p.Rs, p.xs, p.args...; D=pc.D, mask=p.mask, k=M.lz.k, base=:zero, bound=:safe)
+        # sharp bound θ + |β_k z_k|: the smoothing only needs ω < 2/λmax, and on small (coarse) levels the last β of the
+        # safe bound is rounding noise once θ has converged (backend-dependent)
+        l = λmax_lanczos!(w.lw, M.residual!, p.Rs, p.xs, p.args...; D=pc.D, mask=p.mask, k=min(M.lz.k, sum(length, p.xs)),
+                          base=:zero, bound=:sharp)
         w.ω[] = one(w.ω[]) / l.λmax
         mlzero!(p.x); M.residual!(p.Rs, p.xs, p.args...); mlcopy!(w.R0, p.R)        # R(0)
     end
@@ -293,27 +296,33 @@ self-adjoint: one application of A and one of M per step, no M⁻¹. Returns `(;
 function λmax_multilevel!(M::MultilevelPreconditioner; k::Integer=M.lz.k, bound::Symbol=:safe, seed::Integer=1)
     bound in (:ritz, :safe) || throw(ArgumentError("bound: :ritz or :safe"))
     v, vp, Av, Avp, w, Aw = M.lv; α, β = M.lz.α, M.lz.β; ms = M.probs[1].mask
-    k = min(k, length(α))
+    k = min(k, length(α)); T = realtype(v)                            # device scalars in the eltype (Metal: no Float64)
     cforeach(v, ms, ntuple(identity, Val(length(v)))) do vc, mc, c
         launch!(random_at!, vc, mc, UInt64(seed) * 0x2545f4914f6cdd1d + UInt64(c))
     end
     ml_apply_A!(Av, v, M, 1)
-    nv = sqrt(fdot(v, Av))
+    nv = T(sqrt(fdot(v, Av)))
     cforeach((vc, ac) -> (vc ./= nv; ac ./= nv; nothing), v, Av)
     mlzero!(vp); mlzero!(Avp); βp = 0.0; nm = 0
     for j in 1:k
         multilevel_apply!(w, M, Av)                                    # w = M A v
         ml_apply_A!(Aw, w, M, 1)
         a = fdot(w, Av)
-        let a = a, βp = βp
+        let a = T(a), βp = T(βp)
             cforeach((wc, vc, pc) -> (wc .-= a .* vc .+ βp .* pc; nothing), w, v, vp)
             cforeach((wc, vc, pc) -> (wc .-= a .* vc .+ βp .* pc; nothing), Aw, Av, Avp)
         end
-        b2 = fdot(w, Aw); b = sqrt(max(b2, zero(b2)))
+        b2 = fdot(w, Aw)
+        # (w, Aw) ≤ 0 is impossible for SPD M A: the recurrences have lost A-orthogonality (Float32, M A ≈ I after a few
+        # steps) and this step is polluted; discard it
+        b2 <= 0 && j > 1 && break
+        b = sqrt(max(b2, zero(b2)))
         α[j] = a; β[j] = b; nm = j
-        (b <= 10eps(Float64) * abs(a) || j == k) && break
-        cforeach((pc, vc, wc) -> (pc .= vc; vc .= wc ./ b; nothing), vp, v, w)
-        cforeach((pc, vc, wc) -> (pc .= vc; vc .= wc ./ b; nothing), Avp, Av, Aw)
+        (b <= 10eps(realtype(v)) * abs(a) || j == k) && break
+        let b = T(b)
+            cforeach((pc, vc, wc) -> (pc .= vc; vc .= wc ./ b; nothing), vp, v, w)
+            cforeach((pc, vc, wc) -> (pc .= vc; vc .= wc ./ b; nothing), Avp, Av, Aw)
+        end
         βp = b
     end
     θ = tri_eigval(α, β, nm, nm)

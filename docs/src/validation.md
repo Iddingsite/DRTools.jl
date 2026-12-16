@@ -275,11 +275,10 @@ no correction; λ-based damping is refused. DR iterations (AR-DR, ‖R‖/‖R(0
 
 | problem | Jacobi | BPX | V-cycle |
 |---|---|---|---|
-| 1D Poisson (contrast 100), 128 / 512 / 2048 cells | 2210 / 8760 / 18700 | 320 / 170 / 180 | 60 / 60 / 380 |
-| 2D Stokes prototype (penalty, inclusion 100), 32² / 64² / 128² | 2760 / 5270 / 11410 | 930 / 1070 / 1160 | 590 / 740 / 850 |
+| 1D Poisson (contrast 100), 128 / 512 / 2048 cells | 2210 / 8760 / 18700 | 320 / 170 / 180 | 60 / 60 / 60 |
+| 2D Stokes prototype (penalty, inclusion 100), 32² / 64² / 128² | 2760 / 5270 / 11410 | 930 / 1070 / 1160 | 620 / 700 / 750 |
 
-The V-cycle at 2048 cells: the thin coefficient layer of this problem (width 0.005) is no longer resolved on the
-coarse levels. In a 2D Stokes toy code with Powell-Hestenes iterations (the inclusion of Räss et al., 2022; AutoTuningGMD),
+In a 2D Stokes toy code with Powell-Hestenes iterations (the inclusion of Räss et al., 2022; AutoTuningGMD),
 BPX needs 340–520 DR iterations from 128² to 2048² (Jacobi: 2100 to 6700 up to 512²), 16 times less time than Jacobi at
 1024² on one CPU core; with 10 inclusions of viscosity contrast 10⁶ it needs 6000–12000, flat from 256² on.
 No allocation and type stability of the applications, the DR update and the λmax estimate (`test_allocations.jl`).
@@ -289,6 +288,22 @@ No allocation and type stability of the applications, the DR update and the λma
 reference GPU array type that runs on the CPU, with scalar indexing forbidden. It runs in Float32 and Float64, with a
 KernelAbstractions residual (2D Poisson, masked) and with the broadcast Stokes residual on device views. Results
 match the CPU ones.
+
+On a GPU (Apple M4 Max, Metal, Float32), the 2D Stokes prototype (penalty, inclusion 100; broadcast residual on device
+views) gives the same iteration counts and residuals as the CPU in Float32. Time per DR iteration (ms, 200 iterations;
+CPU: one core, Float64):
+
+| | 256² | 512² | 1024² | 2048² |
+|---|---|---|---|---|
+| Jacobi, CPU / Metal | 0.42 / 0.37 | 1.7 / 0.59 | 7.0 / 1.15 | 28 / 4.2 |
+| BPX, CPU / Metal | 1.2 / 2.1 | 4.9 / 3.3 | 20 / 4.7 | 78 / 10.5 |
+| V-cycle, CPU / Metal | 4.5 / 7.2 | 18 / 10 | 74 / 19 | 296 / 57 |
+
+With the Float64 iteration counts to ‖R‖/‖R(0)‖ < 10⁻⁴ (Jacobi 2630 / 5090 / 10170 at 128² / 256² / 512²; BPX
+280–350, V-cycle 100–150 from 128² to 1024²), BPX on Metal reaches it in about 1.6 s at 1024² (Jacobi on Metal: about
+23 s, ∝ n). Below 256² the GPU is limited by kernel launches (BPX: about 6 launches per level and application). Float32
+limits the attainable relative residual of a second-order discretisation to about eps·n² (10⁻³ at 256², 10⁻² at 2048²),
+whatever the preconditioner: Jacobi and BPX stagnate there on Metal and on the CPU in Float32 alike.
 
 The estimators were also checked on a real GPU (Apple, Metal, Float32): 3D SBP-SAT Stokes residuals on curvilinear
 meshes (collocated and staggered, up to 64³ cells, three velocity fields of different sizes, masks), passed unchanged.
