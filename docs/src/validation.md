@@ -267,7 +267,23 @@ right-hand sides of this kind, and 0.6 times for the others. With plasticity, th
 slightly different solution than with Jacobi (maximum τII within 0.2 %), at any tolerance: the localised problem is
 not unique; Jacobi run through the FSAI code reproduces the Jacobi solution to 1e-13.
 
-## GPU code paths
+## Multilevel preconditioners
+
+`test/test_multilevel.jl`: the transfers are exact adjoints (`⟨f, P c⟩ = 2ᴺ ⟨R f, c⟩`) for every layout in 1D, 2D, 3D
+and interpolate linear functions exactly; BPX and the V-cycle are symmetric and positive definite; masked entries get
+no correction; λ-based damping is refused. DR iterations (AR-DR, ‖R‖/‖R(0)‖ < 10⁻⁸), rediscretised levels:
+
+| problem | Jacobi | BPX | V-cycle |
+|---|---|---|---|
+| 1D Poisson (contrast 100), 128 / 512 / 2048 cells | 2210 / 8760 / 18700 | 320 / 170 / 180 | 60 / 60 / 380 |
+| 2D Stokes prototype (penalty, inclusion 100), 32² / 64² / 128² | 2760 / 5270 / 11410 | 930 / 1070 / 1160 | 590 / 740 / 850 |
+
+The V-cycle at 2048 cells: the thin coefficient layer of this problem (width 0.005) is no longer resolved on the
+coarse levels. In a 2D Stokes toy code with Powell-Hestenes iterations (the inclusion of Räss et al., 2022; AutoTuningGMD),
+BPX needs 340–520 DR iterations from 128² to 2048² (Jacobi: 2100 to 6700 up to 512²), 16 times less time than Jacobi at
+1024² on one CPU core; with 10 inclusions of viscosity contrast 10⁶ it needs 6000–12000, flat from 256² on.
+No allocation and type stability of the applications, the DR update and the λmax estimate (`test_allocations.jl`).
+
 
 `test/test_gpu_jlarrays.jl` runs the GPU code paths with [JLArrays](https://github.com/JuliaGPU/GPUArrays.jl), the
 reference GPU array type that runs on the CPU, with scalar indexing forbidden. It runs in Float32 and Float64, with a

@@ -104,7 +104,19 @@ The DR update stays in the unknowns, `∂u∂τ ← β ∂u∂τ - s GᵀG R`, `
 
 λmax of `M A` is that of `G A Gᵀ`: Lanczos on the residual `R̃(y) = G R(x₀ + Gᵀ y)`, matrix-free.
 
-## Initial guesses from past solutions
+## Multilevel preconditioners
+
+With `P_ℓ` the prolongation from level ℓ + 1 to level ℓ (separable linear interpolation, gather form), the restriction
+`R_ℓ = P_ℓᵀ / 2ᴺ` makes `R_ℓ A_ℓ P_ℓ ≈ A_ℓ₊₁` for second-order operators in finite-difference form, so the rediscretised
+coarse operators stand for the Galerkin ones. With `P̂_ℓ = P_1 ⋯ P_ℓ₋₁`:
+
+    BPX:  M = Σ_ℓ P̂_ℓ D_ℓ⁻¹ R̂_ℓ          (Bramble, Pasciak and Xu, 1990; D_ℓ: the probed diagonal of level ℓ)
+
+symmetric positive definite for any SPD level diagonals, and the symmetric V-cycle: pre-smoothing `z += ω D⁻¹(r - A z)`
+(ν times, ω = 1/λmax(D⁻¹A) < 2/λmax: convergent), coarse correction `z += P M_ℓ₊₁ R (r - A z)`, post-smoothing, which is
+symmetric positive definite since `R ∝ Pᵀ` and the smoother is symmetric. λmax of `M A` comes from Lanczos in the
+A-inner product, in which `M A` is self-adjoint: one application of A and one of M per step, and no `M⁻¹`.
+
 
 In a time loop, the solution of step `k` is close to those of the previous steps. As in the predictor of implicit
 ODE solvers (BDF; Hairer and Wanner, 1996), the polynomial through the last `p` solutions,
@@ -167,6 +179,8 @@ linearly converging iteration. The window must be long enough for `ρ` to be the
 restarts); as `ρ → 1` (fine grids), `1/(1 - ρ)` amplifies the noise of `ρ`.
 
 ## References
+
+- J. H. Bramble, J. E. Pasciak, J. Xu (1990), Parallel multilevel preconditioners, *Math. Comp.* 55, 1–22.
 
 - L. Yu. Kolotilina, A. Yu. Yeremin (1993), Factorized sparse approximate inverse preconditionings I. Theory,
   *SIAM J. Matrix Anal. Appl.* 14, 45–58.

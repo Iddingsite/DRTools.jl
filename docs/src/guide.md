@@ -311,7 +311,46 @@ end
   FSAI took up to twice as many iterations as Jacobi, although its spectrum was better. Compare both on the problem
   at hand.
 
-## Initial guesses in time loops
+## Multilevel preconditioners
+
+Jacobi and FSAI act locally: the DR iterations still grow like the number of cells across the domain. A multilevel
+preconditioner damps every band of the spectrum on the grid that resolves it, and makes the iteration count (nearly)
+independent of the resolution. [`MultilevelPreconditioner`](@ref) builds one from **rediscretised** levels: the same
+residual function on grids coarsened by 2, with coarsened coefficients that you provide (for example harmonic averages of
+the viscosity). Nothing is assembled or stored but the level fields, a probed diagonal per level and work arrays (≤ 1/3
+of the fine fields in 2D, 1/7 in 3D).
+
+```julia
+levels = [(; R=Rℓ, x=xℓ, args=argsℓ) for ℓ in 1:L]        # level 1: a copy of the fine problem (own arrays)
+M  = MultilevelPreconditioner(residual!, levels; layout=((:face, :cell), (:cell, :face)), kind=:bpx)
+dr = DRParams(; ardr=true, s=M.s[])                      # AR-DR: λmax only
+set_λmax!(dr, λmax_multilevel!(M).λmax)
+for iter in 1:itmax
+    residual!(R, x, args...)
+    update_dr_parameters!(dr, R, R0, ∂x∂τ, M, iter)
+    dr_update!(x, ∂x∂τ, R, M, dr)                        # ∂x∂τ = β ∂x∂τ - s M R, x += α ∂x∂τ
+end
+```
+
+- **`kind = :bpx`** (Bramble, Pasciak and Xu, 1990), additive: the residual is restricted down to every level, scaled
+  by the level diagonals and prolonged back up, all levels summed. No coarse operator is applied during the solve: one
+  application costs a few passes over the data (about 3 Jacobi iterations in the tests). **`kind = :vcycle`**: the
+  multigrid V-cycle, with `ν` damped-Jacobi sweeps before and after the coarse correction on every level (the level
+  operator applied through the residual), `νc` sweeps on the coarsest. Fewer DR iterations, each one dearer (about 9
+  Jacobi iterations with `ν = 2`).
+- **`layout`**, per field and direction: `:face` (interior faces, boundary faces fixed), `:cell` (cell centres, mirror
+  ghosts: free slip, Neumann), `:cell_dirichlet` (cell centres, ghost = -value), `:node` (nodes including the
+  boundaries, fixed ones masked). Transfers: linear interpolation per direction; restriction = transpose / 2ᴺ. Each
+  coarser level must have the coarsened sizes (2m - 1 → m - 1 faces, 2m → m cells, 2m - 1 → m nodes).
+- **Coefficients.** The operator of each level is `A e = s (R(e) - R(0))`: pressures, boundary values and sources of
+  the level problems do not matter, only the coefficients. After a change of the coefficients (nonlinear problems),
+  update them on all levels and call [`multilevel_preconditioner!`](@ref).
+- **AR-DR only**: λ-based damping would need λmin in the M⁻¹ norm, which neither preconditioner provides.
+- **Limits.** Rediscretisation with geometric transfers does not follow sharp coefficient jumps: with high viscosity
+  contrasts the constant grows (it stays nearly independent of the resolution in the tests), and with a large
+  Powell-Hestenes penalty relative to the viscosity it grows like √(γ/η). On coarse levels too small for the
+  coefficient structure (thin layers), the V-cycle can lose its advantage.
+
 
 A time loop solves one problem per step, and the plain solver starts each solve from the previous step's solution.
 Extrapolating the last two or three solutions, as the predictor of implicit ODE solvers, gives a better start

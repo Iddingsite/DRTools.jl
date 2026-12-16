@@ -33,6 +33,18 @@ fsai_mul!
 reset_momentum!
 ```
 
+## Multilevel preconditioners
+
+Bramble-Pasciak-Xu (BPX, additive) and multigrid V-cycle preconditioners from rediscretised coarse levels, matrix-free.
+See the user guide.
+
+```@docs
+MultilevelPreconditioner
+multilevel_preconditioner!
+multilevel_apply!
+λmax_multilevel!
+```
+
 ## DR iteration parameters
 
 ```@docs
