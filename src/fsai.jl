@@ -261,11 +261,12 @@ function fsai_preconditioner!(M::FSAIPreconditioner, residual!::F, R, x, args::V
         p = colour_period(period, size(xc))
         for col in CartesianIndices(p)
             c = Tuple(col)
-            launch!(perturb_at!, xc, xbc, mc, c, p, th)
+            xv, xbv, mv = colour_view(xc, c, p), colour_view(xbc, c, p), colour_view(mc, c, p)
+            launch!(perturb_at!, xv, xbv, mv, th)                  # x = xb + h e_c (x = xb elsewhere)
             residual!(R, x, args...)
-            launch!(fsai_probe_at!, Dc, Lc, Cdc, Rc, R0c, mc, c, p, ih)
+            launch!(fsai_probe_at!, Dc, Lc, Cdc, Rc, R0c, mc, c, p, ih)   # every row: diagonal and couplings
+            launch!(restore_at!, xv, xbv)                          # x = xb again
         end
-        copyto!(xc, xbc)
         nothing
     end
     synchronize(xs)
