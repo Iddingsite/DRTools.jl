@@ -1,9 +1,9 @@
-# Stopping criteria: relative and absolute residual measures, combined per field.
+# Stopping criteria: relative and absolute residual measures, error estimates, combined per field.
 
-const STOP_MEASURES = (:rel, :abs, :est)
+const STOP_MEASURES = (:rel, :abs, :est, :rate)
 
 """
-    sc = StoppingCriterion(; rtol=1e-6, atol=rtol, measures=(:rel, :abs), scale=1.0)
+    sc = StoppingCriterion(; rtol=1e-6, atol=rtol, measures=(:rel, :abs), scale=1.0, window=10)
 
 Stopping test of an iterative solve, from the residual `R` (an array or a tuple of arrays, one per field). For each
 field `i`, the selected measures are:
@@ -20,9 +20,22 @@ field `i`, the selected measures are:
   slowest mode, so `e ≈ D⁻¹R/λmin`. No scale is needed, but it requires `x`, `P` and `λmin` (e.g. `dr.λmin` of
   [`DRParams`](@ref)) in [`residual_error!`](@ref), and the λmin of a single linear(ised) solve: it is `Inf` (not
   used) while `λmin` is not estimated (AR-DR, or before the first estimate).
+- `:rate`: estimate of the relative error of the solution from the observed convergence rate, with no λmin and no
+  scale: over a window of `window` checks (calls of [`residual_error!`](@ref)), `ρ = ‖Rᵢ‖/‖Rᵢ‖_old` and
 
-Tolerances: `rtol` for the residual reduction `:rel`, `atol` for `:abs` and `:est` (both estimate the relative error
-of the solution). A tolerance of `0` switches its measures off (never met). Each measure is divided by its tolerance,
+      rate = rms(xᵢ - xᵢ_old) ρ/(1 - ρ) / rms(xᵢ),
+
+  the remaining error of a linearly converging iteration (geometric series of the increments), with AR-DR as with
+  λ-based damping. It requires `x`, is updated at the end of each window
+  and keeps its value in between, and is `Inf` (not used) during the first window and when the residual does not
+  decrease (`ρ ≥ 1`). [`reset_reference!`](@ref) and [`reset_window!`](@ref) restart the window (after an update
+  that changes the problem: a Powell-Hestenes or Picard update). Cost: one copy of `x`. Combine it with `:rel` or
+  `:abs` (e.g. `measures = (:rel, :rate)`): once the residual stagnates at round-off, `ρ ≥ 1` and `:rate` alone
+  never stops the solve. Meant for single linear(ised) solves: across Powell-Hestenes updates or changes of a
+  plastic state, the observed rate is faster than that of the remaining error and the solve can stop early.
+
+Tolerances: `rtol` for the residual reduction `:rel`, `atol` for `:abs`, `:est` and `:rate` (estimates of the relative
+error of the solution). A tolerance of `0` switches its measures off (never met). Each measure is divided by its tolerance,
 and the error is the maximum over the fields of the minimum over the measures,
 
     err = maxᵢ minₘ mᵢ/tolₘ,     converged when err ≤ 1,
@@ -41,7 +54,7 @@ state).
     solution (time steps, outer iterations).
 
 Values after [`residual_error!`](@ref): `sc.err` (relative to the tolerances), `sc.converged`, and per field
-`sc.rel`, `sc.abs`, `sc.est` (vectors, `Inf` for unselected measures).
+`sc.rel`, `sc.abs`, `sc.est`, `sc.rate` (vectors, `Inf` for unselected measures).
 """
 mutable struct StoppingCriterion
     rtol::Float64
@@ -52,10 +65,15 @@ mutable struct StoppingCriterion
     rel::Vector{Float64}
     abs::Vector{Float64}
     est::Vector{Float64}
+    rate::Vector{Float64}
+    window::Int                 # :rate: checks per window
+    nchk::Int                   # checks since the start of the window
+    xold::Vector{Any}           # :rate: unknowns at the start of the window (empty: no window)
+    nRold::Vector{Float64}      # :rate: residual norms at the start of the window
     err::Float64
     converged::Bool
 end
-function StoppingCriterion(; rtol=1e-6, atol=rtol, measures=(:rel, :abs), scale=1.0)
+function StoppingCriterion(; rtol=1e-6, atol=rtol, measures=(:rel, :abs), scale=1.0, window=10)
     (rtol >= 0 && atol >= 0) || throw(ArgumentError("rtol = $rtol, atol = $atol: tolerances ≥ 0"))
     ms = measures isa Symbol ? (measures,) : Tuple(measures)
     isempty(ms) && throw(ArgumentError("measures: at least one of $STOP_MEASURES"))
@@ -64,7 +82,9 @@ function StoppingCriterion(; rtol=1e-6, atol=rtol, measures=(:rel, :abs), scale=
     all(>(0), sc) || throw(ArgumentError("scale = $scale: scale > 0"))
     any(m -> (m == :rel ? rtol : atol) > 0, ms) ||
         throw(ArgumentError("rtol = $rtol, atol = $atol: all selected measures switched off"))
-    return StoppingCriterion(Float64(rtol), Float64(atol), ms, sc, Float64[], Float64[], Float64[], Float64[], Inf, false)
+    window >= 1 || throw(ArgumentError("window = $window: window ≥ 1"))
+    return StoppingCriterion(Float64(rtol), Float64(atol), ms, sc, Float64[], Float64[], Float64[], Float64[],
+                             Float64[], Int(window), 0, Any[], Float64[], Inf, false)
 end
 
 nfields_check(sc::StoppingCriterion, n) =
@@ -97,9 +117,18 @@ end
     reset_reference!(sc::StoppingCriterion)
 
 Forget the reference of the relative measure: the next [`residual_error!`](@ref) sets it from its residual (e.g. at
-each time step or outer iteration).
+each time step or outer iteration). Also restarts the window of `:rate` ([`reset_window!`](@ref)).
 """
-reset_reference!(sc::StoppingCriterion) = (empty!(sc.ref); sc.err = Inf; sc.converged = false; sc)
+reset_reference!(sc::StoppingCriterion) = (empty!(sc.ref); reset_window!(sc); sc.err = Inf; sc.converged = false; sc)
+
+"""
+    reset_window!(sc::StoppingCriterion)
+
+Restart the window of the measure `:rate` (keeps the reference of `:rel`): the next [`residual_error!`](@ref) starts
+a new window, and `:rate` is `Inf` until it ends. Call it after an update that changes the problem within a solve,
+e.g. a Powell-Hestenes pressure update, where the residual jumps.
+"""
+reset_window!(sc::StoppingCriterion) = (empty!(sc.xold); empty!(sc.nRold); sc.nchk = 0; fill!(sc.rate, Inf); sc)
 
 """
     err = residual_error!(sc::StoppingCriterion, R; mask=nothing, x=nothing, P=nothing, λmin=nothing)
@@ -107,7 +136,7 @@ reset_reference!(sc::StoppingCriterion) = (empty!(sc.ref); sc.err = Inf; sc.conv
 Error of the residual `R` (array or tuple of arrays) for the stopping test `sc` (see [`StoppingCriterion`](@ref)):
 `maxᵢ minₘ mᵢ/tolₘ` over the fields `i` and the selected measures `m`. Sets `sc.err`, `sc.converged = err ≤ 1` and
 the per-field measures. If no reference is set, the norms of `R` become the reference. The measure `:est` needs the
-unknowns `x` and the preconditioner `P` (same structure as `R`) and `λmin`. `mask`: entries that are not unknowns
+unknowns `x` and the preconditioner `P` (same structure as `R`) and `λmin`; the measure `:rate` needs `x`. `mask`: entries that are not unknowns
 (nonzero = unknown) are excluded from norms and counts.
 """
 function residual_error!(sc::StoppingCriterion, R; mask=nothing, x=nothing, P=nothing, λmin=nothing)
@@ -129,6 +158,12 @@ function residual_error!(sc::StoppingCriterion, R; mask=nothing, x=nothing, P=no
             sc.abs[i] = nR[i] / sqrt(max(N[i], 1.0)) / fieldscale(sc, i)
         end
     end
+    if :rate in sc.measures
+        x === nothing && throw(ArgumentError("measure :rate: give x"))
+        rate_update!(sc, comps(x), Rs, ms, nR)
+    else
+        length(sc.rate) == n || (resize!(sc.rate, n); fill!(sc.rate, Inf))
+    end
     if :est in sc.measures
         (x === nothing || P === nothing) && throw(ArgumentError("measure :est: give x and P (and λmin)"))
         xs = comps(x); Ps = comps(P)
@@ -147,9 +182,34 @@ function residual_error!(sc::StoppingCriterion, R; mask=nothing, x=nothing, P=no
         :rel in sc.measures && (e = min(e, tolratio(sc.rel[i], sc.rtol)))
         :abs in sc.measures && (e = min(e, tolratio(sc.abs[i], sc.atol)))
         :est in sc.measures && (e = min(e, tolratio(sc.est[i], sc.atol)))
+        :rate in sc.measures && (e = min(e, tolratio(sc.rate[i], sc.atol)))
         err = max(err, e)
     end
     sc.err = err
     sc.converged = err <= 1
     return err
+end
+
+# :rate: at the end of each window, ρ = ‖R‖/‖R_old‖ and rate = rms(x - x_old) ρ/(1 - ρ)/rms(x) per field
+function rate_update!(sc::StoppingCriterion, xs, Rs, ms, nR)
+    n = length(Rs)
+    check_fields(Rs, xs)
+    length(sc.rate) == n || (resize!(sc.rate, n); fill!(sc.rate, Inf))
+    if isempty(sc.xold) || length(sc.xold) != n
+        sc.xold  = Any[copy(c) for c in xs]
+        sc.nRold = copy(nR); sc.nchk = 0
+        fill!(sc.rate, Inf)
+        return sc
+    end
+    sc.nchk += 1
+    sc.nchk < sc.window && return sc
+    for i in 1:n
+        ρ  = sc.nRold[i] > 0 ? nR[i] / sc.nRold[i] : Inf
+        nx = sqrt(_mapsum(abs2, ms[i], xs[i]))
+        dx = sqrt(_mapsum((a, b) -> abs2(a - b), ms[i], xs[i], sc.xold[i]))
+        sc.rate[i] = nR[i] == 0 ? 0.0 : (ρ < 1 && nx > 0) ? dx * ρ / (1 - ρ) / nx : Inf
+        copyto!(sc.xold[i], xs[i])
+    end
+    sc.nRold = copy(nR); sc.nchk = 0
+    return sc
 end

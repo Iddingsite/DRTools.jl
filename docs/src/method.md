@@ -127,6 +127,17 @@ quotient of λ-based damping, gives an estimate that needs no characteristic sca
 Since λmin is approached from above and the residual still holds faster modes, the estimate is conservative (in the
 tests, the true error is 1 to 15 times smaller than the estimate).
 
+Without λmin (AR-DR, whose Rayleigh quotients are not usable: the increments mix many modes, the quotient
+overestimates λmin by two to three orders of magnitude), the rate of convergence gives the estimate. If the error
+decreases by a factor `ρ` per window of iterations, `e_k = ρ e_{k-m}`, the increment over the window is
+`x_k - x_{k-m} = e_k - e_{k-m} = -(1 - ρ)/ρ · e_k`, hence
+
+    e_k ≈ (x_k - x_{k-m}) ρ/(1 - ρ),    ρ ≈ ‖R_k‖/‖R_{k-m}‖,
+
+the sum of the remaining increments (geometric series). It needs no spectrum and no scale, and applies to any
+linearly converging iteration. The window must be long enough for `ρ` to be the asymptotic rate (several AR-DR
+restarts); as `ρ → 1` (fine grids), `1/(1 - ρ)` amplifies the noise of `ρ`.
+
 ## References
 
 - Y. Zhou, R.-C. Li (2011), Bounding the spectrum of large Hermitian matrices, *Linear Algebra Appl.* 435, 480–493.
