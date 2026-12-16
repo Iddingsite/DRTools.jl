@@ -34,11 +34,35 @@ accumulate_rowsums!(::Nothing, Rs, R0, ms, ih) = nothing
 accumulate_rowsums!(G::Tuple, Rs, R0, ms, ih) =
     tforeach((Gd, Rd, R0d, md) -> launch!(rowsum_at!, Gd, Rd, R0d, md, ih), G, Rs, R0, ms)
 
+"Perturb each colour of each component in turn (x = xb outside the colour), evaluate, take the diagonal (and G)."
+function probe_colours!(G, ws::ProbeWorkspace, residual!::F, R, x, args::Tuple, period, th, ih, ms) where {F}
+    Rs, xs = comps(R), comps(x)
+    tforeach(xs, ws.xb, ws.D, Rs, ws.R0, ms) do xc, xbc, Dc, Rc, R0c, mc
+        p = colour_period(period, size(xc))
+        for col in CartesianIndices(p)
+            c = Tuple(col)
+            xv, xbv, mv = colour_view(xc, c, p), colour_view(xbc, c, p), colour_view(mc, c, p)
+            launch!(perturb_at!, xv, xbv, mv, th)                  # x = xb + h e_c (x = xb elsewhere)
+            residual!(R, x, args...)
+            launch!(diagonal_at!, colour_view(Dc, c, p), colour_view(Rc, c, p), colour_view(R0c, c, p), mv, ih)
+            accumulate_rowsums!(G, Rs, ws.R0, ms, ih)
+            launch!(restore_at!, xv, xbv)                          # x = xb again
+        end
+    end
+    return nothing
+end
+
+# The entries of colour c (period p) of an array: a strided view; `nothing` (no mask) stays `nothing`.
+colour_view(A, c, p) = view(A, map((cd, pd, sd) -> cd:pd:sd, c, p, size(A))...)
+colour_view(::Nothing, c, p) = nothing
+
 """
-The probing loop, in place: ws.D (and ws.G if present) from `Σ_c prod(period_c)` residual evaluations, plus two.
-`x` is restored and `R` holds `R(x)` on return. Returns the sign of the diagonal and the number of evaluations.
+The probing loop, in place: ws.D (and ws.G if `rowsums` and present) from `Σ_c prod(period_c)` residual evaluations,
+plus two. Each colour touches only its own entries (strided views) for the perturbation and the diagonal. `x` is
+restored and `R` holds `R(x)` on return. Returns the sign of the diagonal and the number of evaluations.
 """
-function probe_fields!(ws::ProbeWorkspace, residual!::F, R, x, args::Tuple; mask, period, h, base) where {F}
+function probe_fields!(ws::ProbeWorkspace, residual!::F, R, x, args::Tuple; mask, period, h, base,
+                       rowsums::Bool=true) where {F}
     Rs, xs = comps(R), comps(x)
     check_fields(Rs, xs)
     check_workspace(ws.x0, xs, "x"); check_workspace(ws.R0, Rs, "R")
@@ -54,19 +78,13 @@ function probe_fields!(ws::ProbeWorkspace, residual!::F, R, x, args::Tuple; mask
         throw(ArgumentError("base: :current or :zero"))
     end
     fzero!(ws.D)
-    ws.G === nothing || fzero!(ws.G)
+    rowsums && ws.G !== nothing && fzero!(ws.G)
     fcopy!(xs, ws.xb)
     residual!(restructure(R, ws.R0), x, args...)               # R0 = R(xb)
-    tforeach(xs, ws.xb, ws.D, Rs, ws.R0, ms) do xc, xbc, Dc, Rc, R0c, mc
-        p = colour_period(period, size(xc))
-        for col in CartesianIndices(p)
-            c = Tuple(col)
-            launch!(perturb_at!, xc, xbc, mc, c, p, th)
-            residual!(R, x, args...)
-            launch!(diagonal_at!, Dc, Rc, R0c, mc, c, p, ih)
-            accumulate_rowsums!(ws.G, Rs, ws.R0, ms, ih)
-        end
-        copyto!(xc, xbc)
+    if rowsums                                                 # G concrete in each branch (function barrier)
+        probe_colours!(ws.G, ws, residual!, R, x, args, period, th, ih, ms)
+    else
+        probe_colours!(nothing, ws, residual!, R, x, args, period, th, ih, ms)
     end
     synchronize(xs)
     fcopy!(xs, ws.x0)
@@ -149,7 +167,7 @@ precision.
 """
 function diagonal_preconditioner!(ws::ProbeWorkspace, residual!::F, R, x, args::Vararg{Any,N}; mask=nothing, period=3, h=1,
                                   base=:current) where {F,N}
-    s, nres = probe_fields!(ws, residual!, R, x, args; mask, period, h, base)
+    s, nres = probe_fields!(ws, residual!, R, x, args; mask, period, h, base, rowsums=false)
     tforeach(ws.P, ws.D) do Pc, Dc
         o = one(eltype(Pc))
         Pc .= ifelse.(iszero.(Dc), o, s .* Dc)

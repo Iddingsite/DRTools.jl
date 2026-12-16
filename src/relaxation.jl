@@ -171,27 +171,29 @@ end
 """
     dr_update!(u, ∂u∂τ, R, P, p::DRParams; mask=nothing)
 
-The DR update with the current parameters of `p` (fused broadcasts, one pass per field):
+The DR update with the current parameters of `p`, in one fused pass per field:
 
     ∂u∂τ .= β ∂u∂τ .- s R ./ P,    u .+= α ∂u∂τ
 
-on the unknowns (`mask`: fixed entries are left unchanged). Fields are arrays or tuples of arrays (`u` may be views
-into ghost-padded arrays). Optional: the update is usually fused into the solver's own kernels.
+on the unknowns (`mask`: fixed entries are left unchanged, their `∂u∂τ` set to 0). Fields are arrays or tuples of
+arrays (`u` may be views into ghost-padded arrays). Optional: the update is usually fused into the solver's own
+kernels.
 """
 function dr_update!(u, ∂u∂τ, R, P, p::DRParams; mask=nothing)
     us, ds, Rs, Ps = comps(u), comps(∂u∂τ), comps(R), comps(P)
-    tforeach((uc, dc, Rc, Pc, mc) -> dr_update_field!(uc, dc, Rc, Pc, mc, p.α, p.β, p.s), us, ds, Rs, Ps, masks(mask, us))
+    tforeach(us, ds, Rs, Ps, masks(mask, us)) do uc, dc, Rc, Pc, mc
+        T = eltype(dc)
+        launch!(dr_update_at!, dc, uc, Rc, Pc, mc, T(p.α), T(p.β), T(p.s))
+    end
     return nothing
 end
-function dr_update_field!(u, d, R, P, ::Nothing, α, β, s)
-    T = eltype(d); a, b, sg = T(α), T(β), T(s)
-    d .= b .* d .- sg .* R ./ P
-    u .+= a .* d
-    return nothing
-end
-function dr_update_field!(u, d, R, P, m, α, β, s)
-    T = eltype(d); a, b, sg = T(α), T(β), T(s); z = zero(T)
-    d .= ifelse.(iszero.(m), z, b .* d .- sg .* R ./ P)
-    u .+= a .* d
-    return nothing
+"One entry of the DR update: d = β d - s R/P, u += α d (d = 0 and u unchanged on fixed entries)."
+@inline function dr_update_at!(I, d, u, R, P, m, α, β, s)
+    @inbounds if isunknown(m, I)
+        v = β * d[I] - s * R[I] / P[I]
+        d[I] = v
+        u[I] += α * v
+    else
+        d[I] = zero(eltype(d))
+    end
 end
