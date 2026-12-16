@@ -52,8 +52,9 @@ function probe_colours!(G, ws::ProbeWorkspace, residual!::F, R, x, args::Tuple, 
     return nothing
 end
 
-# The entries of colour c (period p) of an array: a strided view; `nothing` (no mask) stays `nothing`.
-colour_view(A, c, p) = view(A, map((cd, pd, sd) -> cd:pd:sd, c, p, size(A))...)
+# The entries of colour c (period p) of an array: a strided view along its own axes (any first index, e.g.
+# OffsetArrays); `nothing` (no mask) stays `nothing`.
+colour_view(A, c, p) = view(A, map((ax, cd, pd) -> (first(ax) + cd - 1):pd:last(ax), axes(A), c, p)...)
 colour_view(::Nothing, c, p) = nothing
 
 """

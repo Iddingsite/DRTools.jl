@@ -5,13 +5,12 @@
 
 Work arrays of [`λmax_lanczos!`](@ref) for up to `k` Lanczos steps, for fields with the structure, sizes, element
 type and backend of `R` and `x`: allocated once, reused by every call. Holds the `k` Lanczos vectors (for the Ritz
-vector and the reorthogonalisation): memory `(k + 8) ×` the size of `x`. The Ritz vector of the last call is `lw.u`.
+vector and the reorthogonalisation): memory `(k + 7) ×` the size of `x`. The Ritz vector of the last call is `lw.u`.
 """
 struct LanczosWorkspace{X<:Tuple,Y<:Tuple}
     x0::X
     xb::X
     W::X
-    v::X
     vp::X
     w::X
     u::X
@@ -28,7 +27,7 @@ function LanczosWorkspace(R, x; k=20)
     check_fields(Rs, xs)
     k >= 1 || throw(ArgumentError("k ≥ 1"))
     f() = fsimilar(xs)
-    return LanczosWorkspace(f(), f(), f(), f(), f(), f(), f(), fsimilar(Rs), [f() for _ in 1:k],
+    return LanczosWorkspace(f(), f(), f(), f(), f(), f(), fsimilar(Rs), [f() for _ in 1:k],
                             zeros(k), zeros(k), zeros(k), zeros(k), zeros(k))
 end
 kmax(lw::LanczosWorkspace) = length(lw.Q)

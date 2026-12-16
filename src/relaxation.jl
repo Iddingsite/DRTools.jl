@@ -176,12 +176,15 @@ The DR update with the current parameters of `p`, in one fused pass per field:
     ∂u∂τ .= β ∂u∂τ .- s R ./ P,    u .+= α ∂u∂τ
 
 on the unknowns (`mask`: fixed entries are left unchanged, their `∂u∂τ` set to 0). Fields are arrays or tuples of
-arrays (`u` may be views into ghost-padded arrays). Optional: the update is usually fused into the solver's own
-kernels.
+arrays (`u` may be views into ghost-padded arrays), with the same structure and sizes (checked: `DimensionMismatch`
+otherwise). Optional: the update is usually fused into the solver's own kernels.
 """
 function dr_update!(u, ∂u∂τ, R, P, p::DRParams; mask=nothing)
     us, ds, Rs, Ps = comps(u), comps(∂u∂τ), comps(R), comps(P)
-    tforeach(us, ds, Rs, Ps, masks(mask, us)) do uc, dc, Rc, Pc, mc
+    ms = masks(mask, us)
+    check_same(ds, us, "dr_update!: ∂u∂τ"); check_same(Rs, us, "dr_update!: R"); check_same(Ps, us, "dr_update!: P")
+    check_masks(ms, us)                                    # the fused kernel indexes without bounds checks
+    tforeach(us, ds, Rs, Ps, ms) do uc, dc, Rc, Pc, mc
         T = eltype(dc)
         launch!(dr_update_at!, dc, uc, Rc, Pc, mc, T(p.α), T(p.β), T(p.s))
     end

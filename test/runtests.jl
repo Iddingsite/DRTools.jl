@@ -1,5 +1,5 @@
 # Test environment: test/Project.toml. Run: julia --project -e 'using Pkg; Pkg.test()'
-using DynamicRelaxationTools, Test, LinearAlgebra
+using DynamicRelaxationTools, Test, LinearAlgebra, OffsetArrays
 include("fd_prototypes.jl")          # residuals of the DR prototypes (GMD 2026), dense reference Jacobian
 
 @testset "DynamicRelaxationTools" begin
