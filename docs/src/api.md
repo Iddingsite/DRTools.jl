@@ -20,6 +20,19 @@ probe!
 λmax_lanczos!
 ```
 
+## FSAI preconditioner
+
+A factorised sparse approximate inverse `M = GᵀG`, a drop-in replacement of the Jacobi preconditioner `P` in
+[`dr_update!`](@ref), [`update_dr_parameters!`](@ref) and [`λmax_lanczos!`](@ref) (keyword `M`). See the user guide.
+
+```@docs
+FSAIPreconditioner
+fsai_preconditioner
+fsai_preconditioner!
+fsai_mul!
+reset_momentum!
+```
+
 ## DR iteration parameters
 
 ```@docs

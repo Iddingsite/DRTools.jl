@@ -150,8 +150,8 @@ initial residual is concentrated (boundary values on a zero guess): lower `rtol`
 
 ## Functions
 
-Each function has an in-place form (`diagonal_preconditioner!`, `probe!`, `λmax_gershgorin!`, `λmax_lanczos!`) that
-works in a preallocated `ProbeWorkspace` or `LanczosWorkspace`. On the CPU, the in-place forms do not allocate (from
+Each function has an in-place form (`diagonal_preconditioner!`, `probe!`, `λmax_gershgorin!`, `λmax_lanczos!`,
+`fsai_preconditioner!`) that works in a preallocated `ProbeWorkspace`, `LanczosWorkspace` or `FSAIPreconditioner`. On the CPU, the in-place forms do not allocate (from
 Julia 1.11; a few kB per call on 1.10) and are type-stable, which suits repeated calls inside a DR loop:
 
 ```julia
@@ -166,6 +166,7 @@ l  = λmax_lanczos!(lw, residual!, R, x, args...; mask, D=pc.D, k=5, v0=l.u, bou
 | `probe` | diagonal `D` and absolute row sums `G = Σ_j abs(A_ij)` | `nfields · period^d + 2`, `period ≥ 2w + 1` |
 | `λmax_gershgorin` | `max_i G_i / abs(A_ii)`, an upper bound of λmax(D⁻¹A) | as `probe` |
 | `λmax_lanczos` | Ritz value `θ` (lower bound), upper estimates `θ + abs(β_k)` and `θ + abs(β_k z_k)`, Ritz vector `u` | `k + 2` |
+| `fsai_preconditioner` | FSAI preconditioner `M = GᵀG` (same-field pattern, closed form), a drop-in for `P` in `dr_update!`, `update_dr_parameters!` and `λmax_lanczos!` (keyword `M`) | as `diagonal_preconditioner`, `period ≥ 2w + 1` |
 | `update_dr_parameters!` | DR parameters α, β of a `DRParams`: λmin by Rayleigh quotient (damping), or AR-DR | 2 reductions per `nout` (AR-DR: 1 per `nrestart`) |
 | `extrapolate!` | the initial guess of a time step: extrapolation of the previous solutions | 0 (no reduction) |
 
@@ -190,6 +191,8 @@ The test suite (`test/`, own environment) compares every estimator with exact re
 - the 1D Poisson and 2D Stokes DR prototypes of
   [GMD 19, 5343 (2026)](https://gmd.copernicus.org/articles/19/5343/2026/), against the dense Jacobian and the
   hand-derived Gershgorin estimates;
+- the FSAI preconditioner, against the dense FSAI and in DR solves (30–45 % fewer iterations than Jacobi on the
+  prototypes);
 - the GPU code paths, with [JLArrays](https://github.com/JuliaGPU/GPUArrays.jl) in Float32 and Float64;
 - no allocation and type stability of the in-place functions.
 

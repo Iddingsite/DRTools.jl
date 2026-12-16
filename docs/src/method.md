@@ -76,6 +76,34 @@ number of iterations since the last restart, with the step `α_k = Δτ²(1 + β
 momentum. The iteration restarts (`k = 1`, `β = 0`) when the momentum no longer points along the descent direction,
 `-s Rᵀ ∂u∂τ < 0` (O'Donoghue and Candès, 2015). It needs λmax only.
 
+## FSAI preconditioner
+
+FSAI (Kolotilina and Yeremin, 1993) approximates `A⁻¹` by `GᵀG`, `G` lower triangular on a sparsity pattern, row `i`
+determined by the local system `A[P_i, P_i] y = e_i` on its pattern `P_i`, `G[i, P_i] = yᵀ/√y_i`. It minimises the
+Kaporin condition number of `G A Gᵀ` over the pattern, and `GᵀG` is symmetric positive definite for any symmetric
+positive definite `A`. Applying it takes two products with sparse triangular matrices, fully parallel, unlike
+incomplete Cholesky (triangular solves).
+
+On the same-field pattern `P_i = {i, i - e_1, ..., i - e_N}` (the lower neighbour in each direction, within the
+field of `i`), the lower neighbours of `i` are not coupled to each other when the field couples to itself through a
+(2N+1)-point stencil. `A[P_i, P_i]` is then an arrow matrix and
+
+    g_i = 1/√(d_i - Σ_k c_k²/d_k),    g_k = -(c_k/d_k) g_i,
+
+with `d` the diagonal, `c_k = A[i, i - e_k]` and `d_k = d_{i - e_k}`. One colour probing gives `d` and the `c_k`: with
+colours of period `p ≥ 2w + 1`, each row sees exactly one perturbed unknown of its field within the stencil, at an
+offset `δ` that identifies the entry (`δ = 0`: diagonal, `δ = e_k`: lower neighbour, two or more nonzero components:
+a diagonal coupling, whose size is reported). The pivot under the square root is a Schur complement of `A[P_i, P_i]`,
+positive for a positive definite `A`.
+
+The DR update stays in the unknowns, `∂u∂τ ← β ∂u∂τ - s GᵀG R`, `u ← u + α ∂u∂τ`. The λmin estimate needs
+`Δuᵀ M⁻¹ Δu`, and applying `M⁻¹ = G⁻¹G⁻ᵀ` is a sequential triangular solve. Instead the transformed momentum
+`ṽ ← β ṽ - s G R` is updated alongside: `∂u∂τ = Gᵀ ṽ` while `G` is unchanged, so `∂u∂τᵀ M⁻¹ ∂u∂τ = ṽᵀṽ` and
+
+    λmin ≈ |∂u∂τᵀ(R - R0)| / (α ṽᵀṽ).
+
+λmax of `M A` is that of `G A Gᵀ`: Lanczos on the residual `R̃(y) = G R(x₀ + Gᵀ y)`, matrix-free.
+
 ## Initial guesses from past solutions
 
 In a time loop, the solution of step `k` is close to those of the previous steps. As in the predictor of implicit
@@ -129,6 +157,8 @@ tests, the true error is 1 to 15 times smaller than the estimate).
 
 ## References
 
+- L. Yu. Kolotilina, A. Yu. Yeremin (1993), Factorized sparse approximate inverse preconditionings I. Theory,
+  *SIAM J. Matrix Anal. Appl.* 14, 45–58.
 - Y. Zhou, R.-C. Li (2011), Bounding the spectrum of large Hermitian matrices, *Linear Algebra Appl.* 435, 480–493.
 - T. F. Coleman, J. J. Moré (1983), Estimation of sparse Jacobian matrices and graph coloring problems,
   *SIAM J. Numer. Anal.* 20, 187–209.

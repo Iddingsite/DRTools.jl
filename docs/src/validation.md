@@ -195,6 +195,39 @@ at the stop:
 - With the data multiplied by 10⁶, the plain RMS (`scale = 1`) is never met, while the scaled RMS and the estimate
   stop at the same iteration as before.
 
+## FSAI preconditioner
+
+`test/test_fsai.jl`:
+
+- The closed form equals the dense FSAI on the same-field pattern (2D Stokes prototype, two fields, `R = b - A x`;
+  1D Poisson, `R = A x - b`) to round-off, and `λmax_lanczos!(…; M)` matches the largest eigenvalue of `G A Gᵀ`, from
+  the zero and from the current state.
+- DR solves of the 1D Poisson (150 nodes) and 2D Stokes (32², nonzero pressure) prototypes, λ-based damping and AR-DR,
+  to a relative error of 1e-6: FSAI takes 0.54–0.77 of the Jacobi iterations.
+- Masks (fixed rows: `g = 0`, entries unchanged), rows the residual leaves at zero (treated as fixed), the transformed
+  momentum and [`reset_momentum!`](@ref), a 9-point stencil (`cdiag = 1/8`, `G A Gᵀ` still positive definite), a
+  non-positive pivot (`ArgumentError`), and a stencil of half-width 2 (exact with `period = 5`, not with 3).
+- No allocation and type stability (`test_allocations.jl`), and the JLArrays code paths against the CPU
+  (`test_gpu_jlarrays.jl`), in Float32 and Float64.
+
+On a GPU (Apple M4 Max, Metal, Float32), FSAI was tested inside the DR solver of a 3D viscous bump (staggered SBP
+2/1 discretisation on a curvilinear mesh, three velocity fields of different sizes, masks, AR-DR, balanced
+Powell-Hestenes iterations), against the Jacobi preconditioner of this package. The mesh couples each field to itself
+diagonally (`cdiag ≈ 0.55–0.62`), so the closed form is approximate, and the probing used `period = 7`.
+
+| cells | Jacobi: iterations, loop time | FSAI: iterations, loop time | FSAI time per iteration |
+|---|---|---|---|
+| 72 × 4 × 72 | 1201, 1.61 s | 1001, 1.41 s | +5 % |
+| 144 × 4 × 144 | 3201, 6.64 s | 1401, 3.34 s | +15 % |
+| 216 × 4 × 216 | 3701, 11.9 s | 2901, 11.2 s | +20 % |
+
+In the 2D and 1D models of the AutoTuningGMD gallery (CPU), FSAI took 0.32–0.75 of the Jacobi iterations on the
+nonlinear 1D Poisson problem (the larger gain at higher resolution), the hydro-chemical 1D model, incompressible
+Stokes with multiple inclusions (512²) and around one inclusion (511²), and visco-elasto-viscoplastic shear bands.
+It took 1.2–2 times more on a compressible inclusion (tolerance 1e-9), a two-phase poro-viscous inclusion and a
+compressible layer, where the Powell-Hestenes pressure corrections (jumps at the interface) dominate: single solves
+showed FSAI 1.6 times slower than Jacobi for right-hand sides of this kind, and 0.6 times for the others.
+
 ## GPU code paths
 
 `test/test_gpu_jlarrays.jl` runs the GPU code paths with [JLArrays](https://github.com/JuliaGPU/GPUArrays.jl), the

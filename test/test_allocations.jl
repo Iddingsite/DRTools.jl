@@ -62,3 +62,37 @@ const ALLOC_LIMIT = VERSION >= v"1.11" ? 0 : 32_000
     @test_throws DimensionMismatch λmax_gershgorin!(ws, residual_3pt!, zeros(T, n + 1), zeros(T, n + 1), b, h)
     @test_throws ArgumentError λmax_lanczos!(LanczosWorkspace(R, x; k=3), residual_3pt!, R, x, b, h; k=4)
 end
+
+# FSAI: construction, DR update, λmin (λ-based damping), Lanczos on G A Gᵀ, application
+alloc_fsai(M, R, x, h, m)        = fsai_preconditioner!(M, residual_two_fields!, R, x, h; mask=m)
+alloc_fsai_upd(x, v, R, M, p, m) = dr_update!(x, v, R, M, p; mask=m)
+alloc_fsai_par(p, R, R0, v, M, it, m) = update_dr_parameters!(p, R, R0, v, M, it; mask=m)
+alloc_fsai_lz(lw, R, x, h, m, M) = λmax_lanczos!(lw, residual_two_fields!, R, x, h; mask=m, M, k=15)
+alloc_fsai_mul(z, M, r)          = fsai_mul!(z, M, r)
+@testset "FSAI: no allocation, type stability ($T)" for T in (Float64, Float32)
+    n  = 20
+    h  = T(1 / (n + 1))
+    x  = (rand(T, n, n), view(rand(T, n + 2), 2:n+1))
+    R  = (zeros(T, n, n), zeros(T, n))
+    m1 = ones(T, n, n); m1[[1, n], :] .= 0; m1[:, [1, n]] .= 0
+    m  = (m1, nothing)
+    M  = FSAIPreconditioner(R, x)
+    lw = LanczosWorkspace(R, x; k=15)
+    f  = alloc_fsai(M, R, x, h, m)
+    p  = DRParams(T; s=f.s, nout=10); set_λmax!(p, alloc_fsai_lz(lw, R, x, h, m, M).λmax)
+    v, R0 = zeros_like(x), zeros_like(R)
+    for it in 1:30
+        residual_two_fields!(R, x, h); alloc_fsai_par(p, R, R0, v, M, it, m); alloc_fsai_upd(x, v, R, M, p, m)
+    end
+    @test p.λmin > 0
+    @test allocs(alloc_fsai, M, R, x, h, m) <= ALLOC_LIMIT
+    @test allocs(alloc_fsai_upd, x, v, R, M, p, m) <= ALLOC_LIMIT
+    @test allocs(alloc_fsai_par, p, R, R0, v, M, 30, m) <= ALLOC_LIMIT
+    @test allocs(alloc_fsai_lz, lw, R, x, h, m, M) <= ALLOC_LIMIT
+    @test allocs(alloc_fsai_mul, v, M, R) <= ALLOC_LIMIT
+    @inferred alloc_fsai(M, R, x, h, m)
+    @inferred alloc_fsai_upd(x, v, R, M, p, m)
+    @inferred alloc_fsai_par(p, R, R0, v, M, 30, m)
+    @inferred alloc_fsai_lz(lw, R, x, h, m, M)
+    @inferred alloc_fsai_mul(v, M, R)
+end
