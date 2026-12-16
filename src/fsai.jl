@@ -159,6 +159,53 @@ end
     return nothing
 end
 
+# CPU paths of the two kernels of every DR iteration: the interior of each line along the first dimension, where every
+# neighbour exists, as a branch-free SIMD loop; the first or last entry of the line and the lines on the boundary of
+# the other dimensions with the generic pointwise functions. GPUs: one KernelAbstractions kernel (launch!).
+function apply_G!(W, R, g, gl::NTuple{N,Any}) where {N}
+    isgpu(W) && return launch!(fsai_G_at!, W, R, g, gl)
+    sz = size(W)
+    @inbounds for J in CartesianIndices(Base.tail(sz))
+        Jt = Tuple(J)
+        if all(Jt .> 1)
+            fsai_G_at!(CartesianIndex(1, Jt...), W, R, g, gl)
+            @simd for i in 2:sz[1]
+                I = CartesianIndex(i, Jt...)
+                W[I] = g[I] * R[I] + sum(ntuple(k -> gl[k][I] * R[I - unitoffset(Val(N), k)], Val(N)))
+            end
+        else
+            for i in 1:sz[1]
+                fsai_G_at!(CartesianIndex(i, Jt...), W, R, g, gl)
+            end
+        end
+    end
+    return nothing
+end
+function apply_dr_update!(d, u, vt, W, g, gl::NTuple{N,Any}, mask, a, b, ms) where {N}
+    isgpu(d) && return launch!(fsai_dr_at!, d, u, vt, W, g, gl, mask, a, b, ms)
+    sz = size(d); T = eltype(d)
+    @inbounds for J in CartesianIndices(Base.tail(sz))
+        Jt = Tuple(J)
+        if all(Jt .< Base.tail(sz))
+            @simd for i in 1:sz[1]-1
+                I  = CartesianIndex(i, Jt...)
+                z  = g[I] * W[I] + sum(ntuple(k -> (K = I + unitoffset(Val(N), k); gl[k][K] * W[K]), Val(N)))
+                m  = isunknown(mask, I)
+                vt[I] = ifelse(m, b * vt[I] + ms * W[I], zero(T))
+                dI = ifelse(m, b * d[I] + ms * z, zero(T))
+                d[I] = dI
+                u[I] += a * dI
+            end
+            fsai_dr_at!(CartesianIndex(sz[1], Jt...), d, u, vt, W, g, gl, mask, a, b, ms)
+        else
+            for i in 1:sz[1]
+                fsai_dr_at!(CartesianIndex(i, Jt...), d, u, vt, W, g, gl, mask, a, b, ms)
+            end
+        end
+    end
+    return nothing
+end
+
 # --- construction ------------------------------------------------------------------------------------------------------
 
 zero_couplings!(gl::Tuple) = cforeach(glc -> foreach(a -> fill!(a, zero(eltype(a))), glc), gl)
@@ -248,7 +295,7 @@ fsai_preconditioner(residual!::F, R, x, args::Vararg{Any,N}; check=true, kw...) 
 """
 function fsai_mul!(z, M::FSAIPreconditioner, r)
     zs, rs = comps(z), comps(r)
-    cforeach((Wc, rc, gc, glc) -> launch!(fsai_G_at!, Wc, rc, gc, glc), M.W, rs, M.g, M.gl)
+    cforeach((Wc, rc, gc, glc) -> apply_G!(Wc, rc, gc, glc), M.W, rs, M.g, M.gl)
     cforeach((zc, Wc, gc, glc) -> (fill!(zc, zero(eltype(zc))); launch!(fsai_Gt_at!, zc, zc, Wc, gc, glc)), zs, M.W, M.g, M.gl)
     return z
 end
@@ -265,10 +312,10 @@ on the unknowns (fixed entries unchanged; `∂u∂τ = 0` there).
 function dr_update!(u, ∂u∂τ, R, M::FSAIPreconditioner, p::DRParams; mask=nothing)
     us, ds, Rs = comps(u), comps(∂u∂τ), comps(R)
     ms = masks(mask, us)
-    cforeach((Wc, Rc, gc, glc) -> launch!(fsai_G_at!, Wc, Rc, gc, glc), M.W, Rs, M.g, M.gl)
+    cforeach((Wc, Rc, gc, glc) -> apply_G!(Wc, Rc, gc, glc), M.W, Rs, M.g, M.gl)
     cforeach(ds, us, M.vt, M.W, M.g, M.gl, ms) do dc, uc, vc, Wc, gc, glc, mc
         T = eltype(dc)
-        launch!(fsai_dr_at!, dc, uc, vc, Wc, gc, glc, mc, T(p.α), T(p.β), T(-p.s))
+        apply_dr_update!(dc, uc, vc, Wc, gc, glc, mc, T(p.α), T(p.β), T(-p.s))
     end
     return nothing
 end
@@ -301,7 +348,7 @@ function (op::FSAIResidual)(Rt, y, args::Vararg{Any,N}) where {N}
     M = op.M
     cforeach((xc, xbc, yc, gc, glc) -> launch!(fsai_Gt_at!, xc, xbc, yc, gc, glc), comps(op.x), M.xb, comps(y), M.g, M.gl)
     op.residual!(op.Rin, op.x, args...)
-    cforeach((rc, ric, gc, glc) -> launch!(fsai_G_at!, rc, ric, gc, glc), comps(Rt), comps(op.Rin), M.g, M.gl)
+    cforeach((rc, ric, gc, glc) -> apply_G!(rc, ric, gc, glc), comps(Rt), comps(op.Rin), M.g, M.gl)
     return nothing
 end
 
