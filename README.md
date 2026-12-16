@@ -148,6 +148,12 @@ with errors growing from 1e-4 to 1e-2 between 100 and 1600 cells; the scaled RMS
 at every resolution. Since the first measure met stops the solve, the default inherits this weakness when the
 initial residual is concentrated (boundary values on a zero guess): lower `rtol` or use `measures = :abs` there.
 
+
+`measures=:rate` estimates the error from the observed convergence rate over a window of checks,
+`rms(x - x_old) ρ/(1 - ρ)/rms(x)` with `ρ = ‖R‖/‖R_old‖` (`residual_error!(sc, R; x)`): no λmin and no scale, so it
+also serves AR-DR. It is meant for single linear(ised) solves, combined with `:rel` or `:abs`: across
+Powell-Hestenes updates (VEVP shear bands) it can stop early.
+
 ## Functions
 
 Each function has an in-place form (`diagonal_preconditioner!`, `probe!`, `λmax_gershgorin!`, `λmax_lanczos!`) that
