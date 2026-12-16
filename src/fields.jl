@@ -96,6 +96,19 @@ function check_fields(R::Tuple, x::Tuple)
     end
 end
 
+"Fields `a` have the structure of the fields `b`: same number of components, same sizes."
+function check_same(a::Tuple, b::Tuple, what)
+    length(a) == length(b) || throw(ArgumentError("$what: $(length(a)) components, expected $(length(b))"))
+    tforeach(a, b) do ac, bc
+        size(ac) == size(bc) || throw(DimensionMismatch("$what: size $(size(ac)) ≠ field size $(size(bc))"))
+    end
+end
+"Mask components (or `nothing`) have the sizes of the fields."
+check_masks(ms::Tuple, xs::Tuple) = tforeach(ms, xs) do mc, xc
+    mc === nothing || size(mc) == size(xc) ||
+        throw(DimensionMismatch("mask: size $(size(mc)) ≠ field size $(size(xc))"))
+end
+
 "Workspace fields `ws` match the fields `t` (component sizes)."
 function check_workspace(ws::Tuple, t::Tuple, name)
     length(ws) == length(t) || throw(ArgumentError("$name: workspace for $(length(ws)) fields, got $(length(t))"))

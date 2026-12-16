@@ -5,13 +5,12 @@
 
 Work arrays of [`λmax_lanczos!`](@ref) for up to `k` Lanczos steps, for fields with the structure, sizes, element
 type and backend of `R` and `x`: allocated once, reused by every call. Holds the `k` Lanczos vectors (for the Ritz
-vector and the reorthogonalisation): memory `(k + 8) ×` the size of `x`. The Ritz vector of the last call is `lw.u`.
+vector and the reorthogonalisation): memory `(k + 7) ×` the size of `x`. The Ritz vector of the last call is `lw.u`.
 """
 struct LanczosWorkspace{X<:Tuple,Y<:Tuple}
     x0::X
     xb::X
     W::X
-    v::X
     vp::X
     w::X
     u::X
@@ -28,7 +27,7 @@ function LanczosWorkspace(R, x; k=20)
     check_fields(Rs, xs)
     k >= 1 || throw(ArgumentError("k ≥ 1"))
     f() = fsimilar(xs)
-    return LanczosWorkspace(f(), f(), f(), f(), f(), f(), f(), fsimilar(Rs), [f() for _ in 1:k],
+    return LanczosWorkspace(f(), f(), f(), f(), f(), f(), fsimilar(Rs), [f() for _ in 1:k],
                             zeros(k), zeros(k), zeros(k), zeros(k), zeros(k))
 end
 kmax(lw::LanczosWorkspace) = length(lw.Q)
@@ -47,9 +46,9 @@ function lanczos_scaling!(W::Tuple, D, ms::Tuple)
 end
 
 "w = s W (R(xb + h W v) - R(xb)) / h: one residual evaluation (B v, B = s W A W)."
-function apply_B!(lw::LanczosWorkspace, residual!::F, R, x, args::Tuple, th, ih, s) where {F}
+function apply_B!(lw::LanczosWorkspace, v, residual!::F, R, x, args::Tuple, th, ih, s) where {F}
     xs, Rs = comps(x), comps(R)
-    tforeach((xc, xbc, Wc, vc) -> (xc .= xbc .+ th .* Wc .* vc), xs, lw.xb, lw.W, lw.v)
+    tforeach((xc, xbc, Wc, vc) -> (xc .= xbc .+ th .* Wc .* vc), xs, lw.xb, lw.W, v)
     residual!(R, x, args...)
     sih = s * ih
     # ifelse, not W * (...): rows a residual leaves unwritten (masked) may hold anything, and 0 * NaN = NaN
@@ -118,8 +117,8 @@ function λmax_lanczos!(lw::LanczosWorkspace, residual!::F, R, x, args::Vararg{A
     end
     fcopy!(xs, lw.xb)
     residual!(restructure(R, lw.R0), x, args...)           # R0 = R(xb)
-    # start vector, restricted to the unknowns
-    v = lw.v
+    # start vector, restricted to the unknowns; the Lanczos vectors live in lw.Q (v = Q[j], previous = Q[j-1])
+    v = lw.Q[1]
     if v0 === nothing
         tforeach(v, ms, ntuple(identity, Val(length(xs)))) do vc, mc, c
             launch!(random_at!, vc, mc, UInt64(seed) * 0x2545f4914f6cdd1d + UInt64(c))
@@ -131,13 +130,13 @@ function λmax_lanczos!(lw::LanczosWorkspace, residual!::F, R, x, args::Vararg{A
     nv = fnorm(v)
     nv > 0 || throw(ArgumentError("Lanczos: zero start vector"))
     tforeach(vc -> (vc ./= nv), v)
-    fzero!(lw.vp)
-    fcopy!(lw.Q[1], v)
+    fzero!(lw.vp)                                          # the vector before Q[1]
     α, β = lw.α, lw.β
     βp = zero(T)
     nm = 0
     for j in 1:k
-        w  = apply_B!(lw, residual!, R, x, args, th, ih, s == 0 ? 1 : s)
+        v, vp = lw.Q[j], j == 1 ? lw.vp : lw.Q[j-1]
+        w  = apply_B!(lw, v, residual!, R, x, args, th, ih, s == 0 ? 1 : s)
         a  = fdot(w, v)
         if s == 0                                          # sign from the first Rayleigh quotient
             s = a < 0 ? -1 : 1
@@ -149,7 +148,7 @@ function λmax_lanczos!(lw::LanczosWorkspace, residual!::F, R, x, args::Vararg{A
         nm = j
         α[j] = a
         let a = a, βp = βp                                 # fresh bindings: no boxed captures
-            tforeach((wc, vc, vpc) -> (wc .-= a .* vc .+ βp .* vpc), w, v, lw.vp)
+            tforeach((wc, vc, vpc) -> (wc .-= a .* vc .+ βp .* vpc), w, v, vp)
         end
         if reorthogonalize
             for i in 1:j
@@ -161,9 +160,10 @@ function λmax_lanczos!(lw::LanczosWorkspace, residual!::F, R, x, args::Vararg{A
         b = fnorm(w)
         β[j] = b
         (b <= 10eps(T) * abs(a) || j == k) && break
-        tforeach((vpc, vc, wc) -> (vpc .= vc; vc .= wc ./ b), lw.vp, v, w)
+        let b = b
+            tforeach((qc, wc) -> (qc .= wc ./ b), lw.Q[j+1], w)   # next Lanczos vector
+        end
         βp = b
-        fcopy!(lw.Q[j+1], v)
     end
     synchronize(xs)
     fcopy!(xs, lw.x0)
@@ -174,9 +174,14 @@ function λmax_lanczos!(lw::LanczosWorkspace, residual!::F, R, x, args::Vararg{A
     z    = tri_topvector!(lw.z, lw.dd, lw.ll, α, β, nm, θ)
     bound_safe, bound_sharp = θ + abs(β[nm]), θ + abs(β[nm] * z[nm])
     fzero!(lw.u)
-    for i in 1:nm
+    for i in 1:2:nm                                        # u = Σ z_i Q_i, two vectors per pass
         zi = T(z[i])
-        tforeach((uc, qc) -> (uc .+= zi .* qc), lw.u, lw.Q[i])
+        if i < nm
+            zj = T(z[i+1])
+            tforeach((uc, qc, rc) -> (uc .+= zi .* qc .+ zj .* rc), lw.u, lw.Q[i], lw.Q[i+1])
+        else
+            tforeach((uc, qc) -> (uc .+= zi .* qc), lw.u, lw.Q[i])
+        end
     end
     λ = bound === :ritz ? θ : bound === :safe ? bound_safe : bound_sharp
     return (; λmax=λ, θ, θmin, bound_safe, bound_sharp, u=restructure(x, lw.u), s, nsteps=nm, nres=nm + 2)

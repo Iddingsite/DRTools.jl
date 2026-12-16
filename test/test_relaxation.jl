@@ -155,6 +155,21 @@ end
         @test d[[1, 6]] == [0, 0] && all(d[2:5] .≈ 2) && u[[1, 6]] == [0, 0] && all(u[2:5] .≈ 2p.α)
     end
 
+    @testset "dr_update!: sizes are checked" begin
+        p = DRParams(; s=-1); set_λmax!(p, 2)
+        u, d, R, P = zeros(10), zeros(10), ones(10), ones(10)
+        @test_throws DimensionMismatch dr_update!(u, d, R, ones(5), p)                       # P too short
+        @test_throws DimensionMismatch dr_update!(u, d, ones(9), P, p)                       # R too short
+        @test_throws DimensionMismatch dr_update!(zeros(8), d, R, P, p)                      # u too short
+        @test_throws DimensionMismatch dr_update!(u, d, R, P, p; mask=ones(4))              # mask too short
+        @test_throws DimensionMismatch dr_update!(u, d, R, P, p; mask=ones(10, 1))          # mask of another shape
+        @test_throws DimensionMismatch dr_update!((u, zeros(3)), (d, zeros(3)), (R, ones(3)), (P, ones(4)), p)
+        @test_throws ArgumentError dr_update!((u,), (d, zeros(3)), (R,), (P,), p)           # number of components
+        @test all(iszero, u) && all(iszero, d)                                              # nothing written
+        dr_update!((u, zeros(3)), (d, zeros(3)), (R, ones(3)), (P, ones(3)), p; mask=(nothing, ones(3)))
+        @test !all(iszero, u)                                                               # consistent sizes run
+    end
+
     @testset "Powell-Hestenes outer loop (2D Stokes prototype): invalidate! after each pressure update" begin
         R, x, args, _ = setup_stokes2D(16)
         Pt, ηc, ηv, ηb, γ, Δx, Δy, comp, w = args

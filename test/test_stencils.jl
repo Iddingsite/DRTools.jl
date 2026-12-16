@@ -81,3 +81,30 @@ end
     lw = λmax_lanczos(residual_5pt!, R, x, f, hx, hy; D=pc.D, k=10, v0=l.u, bound=:sharp)
     @test lw.θ >= l.θ - 1e-12 && lw.λmax >= λexP
 end
+
+@testset "probing: arrays with offset axes" begin
+    # same problem on 1-based arrays and on OffsetArrays (axes 0:n-1, -2:..): identical D, G, P
+    n, h = 40, 1 / 41
+    f = ones(n)
+    res_off!(R, x, f, h) = residual_3pt!(parent(R), parent(x), f, h)
+    R, x = zeros(n), zeros(n)
+    Ro, xo = OffsetVector(zeros(n), 0:n-1), OffsetVector(zeros(n), 0:n-1)
+    for period in (2, 3, 5)
+        a = probe(residual_3pt!, R, x, f, h; period)
+        b = probe(res_off!, Ro, xo, f, h; period)
+        @test parent(b.D) == a.D && parent(b.G) == a.G && b.nres == a.nres
+        @test parent(diagonal_preconditioner(res_off!, Ro, xo, f, h; period).P) ==
+              diagonal_preconditioner(residual_3pt!, R, x, f, h; period).P
+    end
+    # 2D, both axes offset, with a mask
+    nx, ny, hx, hy = 12, 9, 1 / 13, 1 / 10
+    f2 = ones(nx, ny)
+    res2_off!(R, x, f, hx, hy) = residual_5pt!(parent(R), parent(x), f, hx, hy)
+    m = ones(nx, ny); m[1, :] .= 0
+    R2, x2 = zeros(nx, ny), zeros(nx, ny)
+    R2o, x2o, mo = OffsetArray(zeros(nx, ny), -2, 3), OffsetArray(zeros(nx, ny), -2, 3), OffsetArray(copy(m), -2, 3)
+    a = probe(residual_5pt!, R2, x2, f2, hx, hy; mask=m)
+    b = probe(res2_off!, R2o, x2o, f2, hx, hy; mask=mo)
+    @test parent(b.D) == a.D && parent(b.G) == a.G
+    @test all(iszero, parent(x2o))                                                   # x restored
+end

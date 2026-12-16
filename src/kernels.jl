@@ -7,18 +7,18 @@
 @inline isunknown(::Nothing, I) = true
 @inline isunknown(m, I) = @inbounds !iszero(m[I])
 
-"Whether the Cartesian index I belongs to colour c of period p: (I_d - c_d) mod p_d = 0 in every direction d."
-@inline incolour(I::NTuple{N,Int}, c::NTuple{N,Int}, p::NTuple{N,Int}) where {N} =
-    all(ntuple(d -> mod(I[d] - c[d], p[d]) == 0, Val(N)))
-
-"x = x0 + h e_c (e_c: the unknowns of colour c)."
-@inline function perturb_at!(I, x, x0, mask, c, p, h)
-    @inbounds x[I] = (incolour(Tuple(I), c, p) && isunknown(mask, I)) ? x0[I] + h : x0[I]
+# Probing kernels: they run on the entries of one colour only (strided views, see `colour_view`).
+"x = x0 + h on the unknowns (x = x0 on fixed entries)."
+@inline function perturb_at!(I, x, x0, mask, h)
+    @inbounds x[I] = isunknown(mask, I) ? x0[I] + h : x0[I]
 end
 
-"D[I] = (R[I] - R0[I]) / h for the rows of colour c (the diagonal entries of the Jacobian)."
-@inline function diagonal_at!(I, D, R, R0, mask, c, p, ih)
-    @inbounds if incolour(Tuple(I), c, p) && isunknown(mask, I)
+"x = x0."
+@inline restore_at!(I, x, x0) = (@inbounds x[I] = x0[I]; nothing)
+
+"D[I] = (R[I] - R0[I]) / h on the unknowns (the diagonal entries of the Jacobian, rows of the colour)."
+@inline function diagonal_at!(I, D, R, R0, mask, ih)
+    @inbounds if isunknown(mask, I)
         D[I] = (R[I] - R0[I]) * ih
     end
 end
