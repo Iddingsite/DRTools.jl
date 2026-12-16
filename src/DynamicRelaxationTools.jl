@@ -18,6 +18,9 @@ included.
 - [`fsai_preconditioner`](@ref): factorised sparse approximate inverse `M = GᵀG` (closed form on the same-field
   pattern, from one colour probing), a drop-in for the Jacobi preconditioner in [`dr_update!`](@ref),
   [`update_dr_parameters!`](@ref) and [`λmax_lanczos`](@ref)
+- [`patch_preconditioner`](@ref): corner (star) patches of 2D staggered velocity fields, the 4×4 blocks of the two
+  Vx and two Vy around each grid corner inverted exactly (additive Schwarz): robust where a grad-div (penalty, bulk
+  viscosity) term dominates the viscosity, e.g. weak inclusions
 - [`DRParams`](@ref), [`update_dr_parameters!`](@ref): DR iteration parameters, λmin-based damping (Rayleigh quotient)
   or AR-DR (adaptive-restart momentum)
 - [`PHControl`](@ref), [`ph_penalty`](@ref): Powell-Hestenes outer loops, inexact (balanced) inner solves and penalty
@@ -36,7 +39,7 @@ GPUs: only the small device buffers of the reductions), for repeated calls insid
 """
 module DynamicRelaxationTools
 
-using KernelAbstractions, LinearAlgebra
+using KernelAbstractions, LinearAlgebra, StaticArrays
 import KernelAbstractions as KA
 
 include("fields.jl")
@@ -46,6 +49,7 @@ include("probing.jl")
 include("lanczos.jl")
 include("relaxation.jl")
 include("fsai.jl")
+include("patches.jl")
 include("powell_hestenes.jl")
 include("nonlinear.jl")
 include("stopping.jl")
@@ -55,6 +59,7 @@ export probe, diagonal_preconditioner, λmax_gershgorin, λmax_lanczos
 export ProbeWorkspace, LanczosWorkspace, probe!, diagonal_preconditioner!, λmax_gershgorin!, λmax_lanczos!
 export DRParams, set_λmax!, set_λmin!, invalidate!, reset_ardr!, update_dr_parameters!, dr_update!
 export FSAIPreconditioner, fsai_preconditioner!, fsai_preconditioner, fsai_mul!, reset_momentum!
+export CornerPatches, patch_preconditioner!, patch_preconditioner, patch_solve!
 export dr_coefficients, ardr_coefficients, λmin_rayleigh, zeros_like
 export PHControl, ph_begin!, ph_check!, ph_penalty, ph_penalty!
 export Relaxation, relax!
