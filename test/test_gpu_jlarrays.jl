@@ -99,4 +99,48 @@ end
         @test out.u ≈ ref.u rtol = 10rt
         @test out.z ≈ ref.z rtol = 100rt
     end
+    @testset "multilevel preconditioner ($kind), $T" for T in (Float32, Float64), kind in (:bpx, :vcycle)
+        # the V-cycle depends on ω = 1/λmax per level (Lanczos, sums in a backend-dependent order): looser match
+        rt = T == Float32 ? 1e-4 : (kind === :bpx ? 1e-10 : 1e-7)
+        ref, out = map((Array, JLArray)) do AT
+            lv = [begin R, u, a, m = setup_poisson2D(AT, T, q); (; R, x=u, args=a, mask=m) end for q in (n, 17, 9)]
+            R, u, args, m = setup_poisson2D(AT, T, n)
+            M  = MultilevelPreconditioner(residual_poisson2D!, lv; layout=((:node, :node),), kind)
+            l  = λmax_multilevel!(M; bound=:ritz)
+            p  = DRParams(T; ardr=true, s=M.s[]); set_λmax!(p, l.λmax)
+            v, R0 = zeros_like(u), zeros_like(R)
+            residual_poisson2D!(R, u, args...); r0 = norm(Array(R))
+            z = zeros_like(u); multilevel_apply!(z, M, R)                   # on the initial residual
+            for it in 1:40
+                residual_poisson2D!(R, u, args...)
+                update_dr_parameters!(p, R, R0, v, M, it; mask=m)
+                dr_update!(u, v, R, M, p; mask=m)
+            end
+            (; u=Array(u), z=Array(z), λ=l.θ, s=M.s[], r=norm(Array(R)) / r0)
+        end
+        @test out.s == ref.s
+        @test out.λ ≈ ref.λ rtol = 10rt
+        @test out.u ≈ ref.u rtol = 100rt
+        @test out.z ≈ ref.z rtol = 10rt
+        @test out.r < 1e-3                                                       # 40 iterations: converging
+    end
+    @testset "multilevel preconditioner on device views (Stokes 2D, $kind), $T" for T in (Float32, Float64), kind in (:bpx, :vcycle)
+        lay = ((:face, :cell), (:cell, :face))
+        res = map((Array, JLArray)) do AT
+            dev(A) = AT(T.(A))
+            lv = map((16, 8, 4)) do q
+                R, x, (Pt, ηc, ηv, ηb, γ, Δx, Δy, comp, w) = setup_stokes2D(q; comp=false)[1:3]
+                Vx, Vy = dev(parent(x[1])), dev(parent(x[2]))
+                xd = (view(Vx, 2:size(Vx, 1)-1, 2:size(Vx, 2)-1), view(Vy, 2:size(Vy, 1)-1, 2:size(Vy, 2)-1))
+                (; R=map(dev, R), x=xd, args=(dev(Pt), dev(ηc), dev(ηv), dev(ηb), dev(γ), T(Δx), T(Δy), comp, map(dev, w)))
+            end
+            M = MultilevelPreconditioner(residual_stokes2D!, collect(lv); layout=lay, kind)
+            r = map(c -> dev(sin.(reshape(1:length(c), size(c)))), lv[1].R)
+            z = map(c -> dev(zeros(size(c))), lv[1].R); multilevel_apply!(z, M, r)
+            (; z=map(Array, z), λ=λmax_multilevel!(M; bound=:ritz).θ)
+        end
+        rt = T == Float32 ? 1e-3 : (kind === :bpx ? 1e-9 : 1e-6)
+        @test all(c -> isapprox(res[2].z[c], res[1].z[c]; rtol=rt), 1:2)
+        @test res[2].λ ≈ res[1].λ rtol = rt
+    end
 end
