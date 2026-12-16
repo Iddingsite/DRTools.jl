@@ -22,7 +22,7 @@ probe!
 
 ## FSAI preconditioner
 
-A factorised sparse approximate inverse `M = GᵀG`, a drop-in replacement of the Jacobi preconditioner `P` in
+A factorised sparse approximate inverse `M = GᵀG`, used in place of the Jacobi preconditioner (`pc.P`) in
 [`dr_update!`](@ref), [`update_dr_parameters!`](@ref) and [`λmax_lanczos!`](@ref) (keyword `M`). See the user guide.
 
 ```@docs
@@ -31,6 +31,32 @@ fsai_preconditioner
 fsai_preconditioner!
 fsai_mul!
 reset_momentum!
+```
+
+## Multilevel preconditioners
+
+Bramble-Pasciak-Xu (BPX, additive) and multigrid V-cycle preconditioners from rediscretised coarse levels, matrix-free.
+See the user guide.
+
+```@docs
+MultilevelPreconditioner
+multilevel_preconditioner!
+multilevel_apply!
+λmax_multilevel!
+```
+
+## Corner patches
+
+Additive Schwarz on overlapping corner patches of 2D staggered velocity fields (the two Vx and two Vy around each grid
+corner), robust where a grad-div term dominates the viscosity. It is passed to [`dr_update!`](@ref),
+[`update_dr_parameters!`](@ref) and [`λmax_lanczos!`](@ref) (keyword `M`) in place of the Jacobi preconditioner (the
+diagonal from [`diagonal_preconditioner`](@ref)). See the user guide.
+
+```@docs
+CornerPatches
+patch_preconditioner
+patch_preconditioner!
+patch_solve!
 ```
 
 ## DR iteration parameters

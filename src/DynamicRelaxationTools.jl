@@ -21,6 +21,8 @@ included.
 - [`patch_preconditioner`](@ref): corner (star) patches of 2D staggered velocity fields, the 4×4 blocks of the two
   Vx and two Vy around each grid corner inverted exactly (additive Schwarz): robust where a grad-div (penalty, bulk
   viscosity) term dominates the viscosity, e.g. weak inclusions
+- [`MultilevelPreconditioner`](@ref): Bramble-Pasciak-Xu (additive) or V-cycle multilevel preconditioner from
+  rediscretised coarse levels, matrix-free (DR iterations nearly independent of the resolution)
 - [`DRParams`](@ref), [`update_dr_parameters!`](@ref): DR iteration parameters, λmin-based damping (Rayleigh quotient)
   or AR-DR (adaptive-restart momentum)
 - [`PHControl`](@ref), [`ph_penalty`](@ref): Powell-Hestenes outer loops, inexact (balanced) inner solves and penalty
@@ -50,6 +52,7 @@ include("lanczos.jl")
 include("relaxation.jl")
 include("fsai.jl")
 include("patches.jl")
+include("multilevel.jl")
 include("powell_hestenes.jl")
 include("nonlinear.jl")
 include("stopping.jl")
@@ -60,6 +63,7 @@ export ProbeWorkspace, LanczosWorkspace, probe!, diagonal_preconditioner!, λmax
 export DRParams, set_λmax!, set_λmin!, invalidate!, reset_ardr!, update_dr_parameters!, dr_update!
 export FSAIPreconditioner, fsai_preconditioner!, fsai_preconditioner, fsai_mul!, reset_momentum!
 export CornerPatches, patch_preconditioner!, patch_preconditioner, patch_solve!
+export MultilevelPreconditioner, multilevel_preconditioner!, multilevel_apply!, λmax_multilevel!
 export dr_coefficients, ardr_coefficients, λmin_rayleigh, zeros_like
 export PHControl, ph_begin!, ph_check!, ph_penalty, ph_penalty!
 export Relaxation, relax!

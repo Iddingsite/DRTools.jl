@@ -7,6 +7,7 @@ include("fd_prototypes.jl")          # residuals of the DR prototypes (GMD 2026)
     include("test_fem_patch.jl")     # 2 × 2 Q1 and Q2 patches, assembled reference
     include("test_allocations.jl")   # in-place functions: no allocation, type-stable
     include("test_fsai.jl")          # FSAI preconditioner: closed form, λmax of G A Gᵀ, DR solves, masks
+    include("test_multilevel.jl")    # multilevel preconditioners (BPX, V-cycle): transfers, SPD, scaling, masks
     include("test_prototypes.jl")    # DR prototypes, GMD 2026 (1D Poisson, 2D Stokes)
     include("test_gpu_jlarrays.jl")  # GPU code paths (JLArrays), Float32 and Float64
     include("test_patches.jl")       # corner patches: dense block solves, λmax of M⁻¹A, DR solves, weak inclusion

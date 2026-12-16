@@ -35,8 +35,9 @@
 Workspace and state of the corner-patch preconditioner for 2D staggered velocity fields `x = (Vx, Vy)` (and their
 residual `R`, same structure), on any backend. `Vx` has `ncy` rows of nodes along y and `ncx - 1` (interior nodes) or
 `ncx + 1` (all nodes) along x, `Vy` has `ncx` columns and `ncy ∓ 1` nodes along y; one-based indices. Filled by
-[`patch_preconditioner!`](@ref); used by [`dr_update!`](@ref), [`update_dr_parameters!`](@ref) (in place of the
-Jacobi `P`), [`λmax_lanczos!`](@ref) (keyword `M`) and [`patch_solve!`](@ref).
+[`patch_preconditioner!`](@ref); passed to [`dr_update!`](@ref) and [`update_dr_parameters!`](@ref) in place of the
+Jacobi preconditioner (the diagonal from [`diagonal_preconditioner`](@ref)), and to [`λmax_lanczos!`](@ref) (keyword
+`M`) and [`patch_solve!`](@ref).
 """
 struct CornerPatches{C<:AbstractMatrix,X<:Tuple,Y<:Tuple}
     sx::Int                 # Vx index along x = corner index - sx
@@ -389,6 +390,11 @@ function patch_preconditioner!(M::CornerPatches, residual!::F, R, x, args::Varar
     nres = 2 + sum(map(prod, patch_periods(xs)))
     return (; M, s, nres)
 end
+"""
+    l = patch_preconditioner(residual!, R, x, args...; mask=nothing, h=1, base=:current)
+
+[`patch_preconditioner!`](@ref) in a new [`CornerPatches`](@ref) workspace (allocates it).
+"""
 patch_preconditioner(residual!::F, R, x, args::Vararg{Any,N}; kw...) where {F,N} =
     patch_preconditioner!(CornerPatches(R, x), residual!, R, x, args...; kw...)
 
@@ -449,7 +455,7 @@ end
 Rayleigh-quotient estimate of the smallest eigenvalue of `M⁻¹A` from the last increment `Δu = α ∂u∂τ` and the residual
 change `R - R0 = s A Δu`, in the `A` inner product (only `M⁻¹` is available):
 `(R - R0)ᵀ M⁻¹ (R - R0) / (α |∂u∂τᵀ(R - R0)|)`. One application of `M⁻¹`. Used by [`update_dr_parameters!`](@ref)
-when `M` is passed in place of `P`.
+when `M` is passed in place of the Jacobi preconditioner.
 """
 function λmin_rayleigh(R, R0, ∂u∂τ, M::CornerPatches, α; mask=nothing)
     Rs, R0s, ds = comps(R), comps(R0), comps(∂u∂τ)

@@ -22,7 +22,7 @@
 
 Workspace and state of the FSAI preconditioner `M = GᵀG` for fields with the structure, sizes, element type and
 backend of `R` and `x` (arrays or tuples of arrays of any dimension). Filled by [`fsai_preconditioner!`](@ref), used by
-[`dr_update!`](@ref), [`update_dr_parameters!`](@ref) (in place of the Jacobi `P`), [`λmax_lanczos!`](@ref)
+[`dr_update!`](@ref), [`update_dr_parameters!`](@ref) (in place of the Jacobi preconditioner), [`λmax_lanczos!`](@ref)
 (keyword `M`) and [`fsai_mul!`](@ref). `check=true` keeps an array per field for the size of the diagonal couplings.
 
 Fields: `D` (signed diagonal), `g`, `gl` (diagonal of G and, per field, the `ndims` arrays of its coefficients on the
@@ -328,7 +328,7 @@ end
 
 Rayleigh-quotient estimate of the smallest eigenvalue of `M A` from the last increment `Δu = α ∂u∂τ`:
 `|∂u∂τᵀ(R - R0)| / (α ṽᵀṽ)`, since `Δuᵀ M⁻¹ Δu = α² ṽᵀṽ` (`∂u∂τ = Gᵀ ṽ`, exact while G is unchanged). Used by
-[`update_dr_parameters!`](@ref) when `M` is passed in place of `P`.
+[`update_dr_parameters!`](@ref) when `M` is passed in place of the Jacobi preconditioner.
 """
 function λmin_rayleigh(R, R0, ∂u∂τ, M::FSAIPreconditioner, α; mask=nothing)
     Rs, R0s, ds = comps(R), comps(R0), comps(∂u∂τ)

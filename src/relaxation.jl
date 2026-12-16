@@ -9,7 +9,7 @@ Iteration parameters of a damped DR scheme for one block of unknowns, in the not
     ∂u∂τ ← β ∂u∂τ - s P⁻¹ R,    u ← u + α ∂u∂τ,
     α = 2Δτ²/(2 + cΔτ),  β = (2 - cΔτ)/(2 + cΔτ),  Δτ = 𝐶 2/√λmax,  c = c_fact 2√λmin
 
-for a residual `R = s (A u - b)` and a diagonal preconditioner `P > 0` (`s` and `P` as returned by
+for a residual `R = s (A u - b)` and the diagonal (Jacobi) preconditioner `P > 0` (`s` and `P` as returned by
 [`diagonal_preconditioner`](@ref): `s = -1` for `R = b - A u`, the default).
 
 - `T`: the floating-point type of the parameters (that of the fields, e.g. `Float32` on GPUs).

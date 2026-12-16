@@ -1,0 +1,106 @@
+# Multilevel preconditioners (BPX, V-cycle) from rediscretised levels: transfers (exact adjoints), symmetry and
+# positivity, DR iterations against Jacobi (1D Poisson, 2D Stokes prototypes), masks, argument checks.
+
+const MLT = DynamicRelaxationTools
+mlflat(t) = vcat(vec.(Array.(t isa Tuple ? collect(t) : [t]))...)
+
+"DR (AR-DR) solve to ‖R‖/‖R(0)‖ < tol with Jacobi or a multilevel preconditioner; returns the iterations."
+function ml_dr_solve(res!, mk, n, kind; layout, tol=1e-8, itmax=100_000, nmin=4)
+    R, x, args = mk(n)
+    if kind === :jacobi
+        pc = diagonal_preconditioner(res!, R, x, args...; base=:zero); P = pc.P; s = pc.s
+        λ  = λmax_lanczos(res!, R, x, args...; D=pc.D, k=20, base=:zero, bound=:safe).λmax
+    else
+        levels = []; m = n
+        while true
+            Rl, xl, al = mk(m); push!(levels, (; R=Rl, x=xl, args=al))
+            (m ÷ 2 < nmin || isodd(m)) && break
+            m ÷= 2
+        end
+        P = MultilevelPreconditioner(res!, levels; layout, kind); s = P.s[]
+        λ = λmax_multilevel!(P).λmax
+    end
+    dr = DRParams(; ardr=true, nrestart=5, s); set_λmax!(dr, λ)
+    R0, v = zeros_like(R), zeros_like(x)
+    res!(R, x, args...); n0 = norm(mlflat(R))
+    for it in 1:itmax
+        res!(R, x, args...)
+        it % 10 == 0 && norm(mlflat(R)) / n0 < tol && return it
+        update_dr_parameters!(dr, R, R0, v, P, it)
+        dr_update!(x, v, R, P, dr)
+    end
+    return itmax
+end
+ml_stokes(n) = (s = setup_stokes2D(n; comp=false); s[3][1] .= [sin(3i / n) * cos(2j / n) for i in 1:n, j in 1:n]; s[1:3])
+
+@testset "Multilevel preconditioners" begin
+    @testset "transfers: restriction = prolongationᵀ / 2ᴺ" begin
+        for (codes, nf) in (((1,), (15,)), ((2,), (16,)), ((3,), (16,)), ((4,), (17,)), ((1, 2), (15, 16)),
+                            ((2, 1), (16, 15)), ((4, 3), (17, 8)), ((1, 2, 4), (7, 8, 9)))
+            N  = length(nf); nc = ntuple(d -> MLT.coarse_length(codes[d], nf[d]), N)
+            c  = randn(nc...); f = randn(nf...); Pc = zeros(nf...); Rf = zeros(nc...)
+            pb = ntuple(d -> zeros(ntuple(q -> q <= d ? nf[q] : nc[q], N)...), N - 1)
+            rb = ntuple(d -> zeros(ntuple(q -> q <= d ? nc[q] : nf[q], N)...), N - 1)
+            MLT.prolong_field!(Pc, c, pb, codes); MLT.restrict_field!(Rf, f, rb, codes)
+            @test dot(f, Pc) ≈ 2^N * dot(Rf, c) rtol = 1e-12
+        end
+        # linear functions are interpolated exactly in the interior (faces, nodes)
+        c = collect(1.0:7.0); f = zeros(15); MLT.prolong_field!(f, c, (), (1,)); @test f[2:14] ≈ collect(1.0:0.5:7.0)
+        c = collect(1.0:5.0); f = zeros(9);  MLT.prolong_field!(f, c, (), (4,)); @test f ≈ collect(1.0:0.5:5.0)
+        @test_throws ArgumentError MLT.coarse_length(1, 16)
+        @test_throws ArgumentError MLT.coarse_length(2, 15)
+        @test_throws ArgumentError MLT.layout_code(:edge)
+    end
+
+    @testset "symmetric positive definite, sizes checked" begin
+        lay = ((:face, :cell), (:cell, :face))
+        for kind in (:bpx, :vcycle)
+            levels = [(R, x, a) = ml_stokes(n) for n in (32, 16, 8)]
+            M = MultilevelPreconditioner(residual_stokes2D!, [(; R=l[1], x=l[2], args=l[3]) for l in levels]; layout=lay, kind)
+            @test M.s[] == -1                                               # R = b - A x
+            x = map(c -> randn(size(c)), levels[1][2]); y = map(c -> randn(size(c)), levels[1][2])
+            Mx, My = map(similar, x), map(similar, x)
+            multilevel_apply!(Mx, M, x); multilevel_apply!(My, M, y)
+            @test MLT.fdot(x, My) ≈ MLT.fdot(Mx, y) rtol = 1e-10
+            @test MLT.fdot(x, Mx) > 0
+            l = λmax_multilevel!(M; bound=:ritz)
+            @test 0 < l.θ <= λmax_multilevel!(M; bound=:safe).λmax
+        end
+        bad = [(; R=l[1], x=l[2], args=l[3]) for l in (ml_stokes(32), ml_stokes(8))]
+        @test_throws DimensionMismatch MultilevelPreconditioner(residual_stokes2D!, bad; layout=lay)
+        @test_throws ArgumentError MultilevelPreconditioner(residual_stokes2D!, bad[1:1]; layout=lay)
+        @test_throws ArgumentError MultilevelPreconditioner(residual_stokes2D!, bad; layout=lay, kind=:wcycle)
+    end
+
+    @testset "DR iterations: independent of the resolution" begin
+        it = Dict((k, n) => ml_dr_solve(residual_poisson1D!, setup_poisson1D, n, k; layout=(:cell_dirichlet,))
+                  for k in (:jacobi, :bpx, :vcycle), n in (128, 1024))
+        @test it[(:jacobi, 1024)] > 4 * it[(:jacobi, 128)]                  # Jacobi: ∝ n
+        @test it[(:bpx, 1024)] < 1.5 * it[(:bpx, 128)] && it[(:bpx, 1024)] < it[(:jacobi, 1024)] / 20
+        @test it[(:vcycle, 1024)] < it[(:jacobi, 1024)] / 20
+        lay = ((:face, :cell), (:cell, :face))
+        it = Dict((k, n) => ml_dr_solve(residual_stokes2D!, ml_stokes, n, k; layout=lay) for k in (:jacobi, :bpx, :vcycle), n in (32, 128))
+        @test it[(:jacobi, 128)] > 3 * it[(:jacobi, 32)]
+        for k in (:bpx, :vcycle)
+            @test it[(k, 128)] < 1.6 * it[(k, 32)] && it[(k, 128)] < it[(:jacobi, 128)] / 5
+        end
+    end
+
+    @testset "masks, λ-based damping refused" begin
+        # field 1: 5-point Laplacian on nodes with a fixed frame (masked, 17 -> 9 nodes); field 2: 3-point on interior points (15 -> 7)
+        mk(n) = begin
+            x = (rand(n, n), rand(n - 2)); R = (zeros(n, n), zeros(n - 2))
+            m = (Float64.([1 < i < n && 1 < j < n for i in 1:n, j in 1:n]), nothing)
+            (R, x, (1 / (n + 1),), m)
+        end
+        lv = [begin R, x, a, m = mk(n); (; R, x, args=a, mask=m) end for n in (17, 9)]
+        M  = MultilevelPreconditioner(residual_two_fields!, lv; layout=((:node, :node), (:face,)), kind=:vcycle)
+        R, x, a, m = mk(17); residual_two_fields!(R, x, a...)
+        z = map(similar, x); multilevel_apply!(z, M, R)
+        @test all(iszero, z[1][m[1] .== 0]) && any(!iszero, z[1][m[1] .== 1])
+        xb = copy(x[1]); v = zeros_like(x); p = DRParams(; ardr=true, s=M.s[]); set_λmax!(p, λmax_multilevel!(M).λmax)
+        dr_update!(x, v, R, M, p; mask=m)
+        @test x[1][m[1] .== 0] == xb[m[1] .== 0]
+        @test_throws ArgumentError update_dr_parameters!(DRParams(; nout=1, s=M.s[]), R, zeros_like(R), v, M, 1)
+    end
+end
