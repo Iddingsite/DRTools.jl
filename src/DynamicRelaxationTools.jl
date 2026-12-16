@@ -18,8 +18,8 @@ included.
 - [`fsai_preconditioner`](@ref): factorised sparse approximate inverse `M = GᵀG` (closed form on the same-field
   pattern, from one colour probing), a drop-in for the Jacobi preconditioner in [`dr_update!`](@ref),
   [`update_dr_parameters!`](@ref) and [`λmax_lanczos`](@ref)
-- [`patch_preconditioner`](@ref): corner (star) patches of 2D staggered velocity fields, the 4×4 blocks of the two
-  Vx and two Vy around each grid corner inverted exactly (additive Schwarz): robust where a grad-div (penalty, bulk
+- [`patch_preconditioner`](@ref): vertex (star) patches of 2D staggered velocity fields, the 4×4 blocks of the two
+  Vx and two Vy around each grid vertex inverted exactly (additive Schwarz): robust where a grad-div (penalty, bulk
   viscosity) term dominates the viscosity, e.g. weak inclusions
 - [`MultilevelPreconditioner`](@ref): Bramble-Pasciak-Xu (additive) or V-cycle multilevel preconditioner from
   rediscretised coarse levels, matrix-free (DR iterations nearly independent of the resolution)
@@ -62,7 +62,7 @@ export probe, diagonal_preconditioner, λmax_gershgorin, λmax_lanczos
 export ProbeWorkspace, LanczosWorkspace, probe!, diagonal_preconditioner!, λmax_gershgorin!, λmax_lanczos!
 export DRParams, set_λmax!, set_λmin!, invalidate!, reset_ardr!, update_dr_parameters!, dr_update!
 export FSAIPreconditioner, fsai_preconditioner!, fsai_preconditioner, fsai_mul!, reset_momentum!
-export CornerPatches, patch_preconditioner!, patch_preconditioner, patch_solve!
+export VertexPatches, patch_preconditioner!, patch_preconditioner, patch_solve!
 export MultilevelPreconditioner, multilevel_preconditioner!, multilevel_apply!, λmax_multilevel!
 export dr_coefficients, ardr_coefficients, λmin_rayleigh, zeros_like
 export PHControl, ph_begin!, ph_check!, ph_penalty, ph_penalty!

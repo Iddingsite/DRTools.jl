@@ -118,25 +118,28 @@ symmetric positive definite for any SPD level diagonals, and the symmetric V-cyc
 symmetric positive definite since `R ∝ Pᵀ` and the smoother is symmetric. λmax of `M A` comes from Lanczos in the
 A-inner product, in which `M A` is self-adjoint: one application of A and one of M per step, and no `M⁻¹`.
 
-## Corner patches
+## Vertex patches
 
 For a momentum operator with a grad-div term, `A v = -∇·(2η ε̇'(v)) - ∇(γ ∇·v)`, the divergence-free fields are
 near-null modes where `γ ≫ η`: their Rayleigh quotient scales with `η`, the others with `γ`. A preconditioner is robust
 in `γ/η` only if its local blocks contain the local divergence-free fields (Schöberl, 1999; Farrell et al., 2019).
 Point and single-field line relaxations do not; on a staggered grid the smallest divergence-free field is the
-circulation of the two Vx and two Vy around a grid corner (the discrete curl of a corner stream function), and the
-corner patches are additive Schwarz on these sets:
+circulation of the two Vx and two Vy around a grid vertex (the discrete curl of a vertex stream function), and the
+vertex patches are additive Schwarz on these sets:
 
     M⁻¹ = Σ_c P_cᵀ (P_c A P_cᵀ)⁻¹ P_c,
 
-`P_c` the restriction to the four velocities of corner `c`. The patches overlap (each velocity in two of them), so
-λmax(M⁻¹A) ≈ 4.
+`P_c` the restriction to the four velocities of vertex `c`. The patches overlap (each velocity in two of them), so
+λmax(M⁻¹A) ≈ 4. MAC velocities are the degrees of freedom of the lowest-order Raviart–Thomas element on rectangles,
+and these sets are the stars of the grid vertices: this is the vertex-star (Arnold–Falk–Winther) relaxation used as a
+smoother in multigrid for grad-div and augmented-Lagrangian problems (Arnold et al., 2000), applied here as the
+preconditioner of a DR scheme (additive Schwarz, Xu, 1992).
 
 **Probing.** The blocks need, for each velocity, its diagonal, its coupling to the same field's neighbour across the
-corner (Vx above and below, Vy left and right) and its couplings to the four velocities of the other field around it.
+vertex (Vx above and below, Vy left and right) and its couplings to the four velocities of the other field around it.
 With stencils of half-width 1, colours of period 2 along a field's own direction and 3 across identify each of these
 entries: two Vx two cells apart along x are never in one patch, and a Vy row couples to two consecutive Vx columns
-only. For each colour the kernel runs on the two strided sets of corners that hold a perturbed member. Off-diagonal
+only. For each colour the kernel runs on the two strided sets of vertices that hold a perturbed member. Off-diagonal
 entries are the mean of `A_kl` and `A_lk`.
 
 **Factorisation.** Each block, scaled to a unit diagonal, is factored as `L D Lᵀ` with the pivots clamped below at
@@ -144,8 +147,8 @@ entries are the mean of `A_kl` and `A_lk`.
 at least `τ`, positive definite always. The relative eigenvalue of a block's divergence-free direction is about `η/γ`;
 below the precision, rounding alone would make the block indefinite, and the clamp bounds its amplification instead.
 
-**Application.** `z = M⁻¹ r` at a velocity is the sum of its rows of the inverse blocks of its two corners, applied to
-the corners' residuals: one kernel per field on GPUs, no write conflicts. On the CPU, each corner is solved once and
+**Application.** `z = M⁻¹ r` at a velocity is the sum of its rows of the inverse blocks of its two vertices, applied to
+the vertices' residuals: one kernel per field on GPUs, no write conflicts. On the CPU, each vertex is solved once and
 the values are gathered.
 
 **Spectrum.** λmax: Lanczos on `K = A M⁻¹`, which has the spectrum of `M⁻¹A` and is self-adjoint in the `M⁻¹` inner
@@ -228,6 +231,8 @@ restarts); as `ρ → 1` (fine grids), `1/(1 - ρ)` amplifies the noise of `ρ`.
   *SIAM J. Matrix Anal. Appl.* 14, 45–58.
 - J. Schöberl (1999), Multigrid methods for a parameter dependent problem in primal variables, *Numer. Math.* 84,
   97–119.
+- D. N. Arnold, R. S. Falk, R. Winther (2000), Multigrid in H(div) and H(curl), *Numer. Math.* 85, 197–217.
+- J. Xu (1992), Iterative methods by space decomposition and subspace correction, *SIAM Review* 34, 581–613.
 - P. E. Farrell, L. Mitchell, F. Wechsung (2019), An augmented Lagrangian preconditioner for the 3D stationary
   incompressible Navier–Stokes equations at high Reynolds number, *SIAM J. Sci. Comput.* 41, A3073–A3096.
 - Y. Zhou, R.-C. Li (2011), Bounding the spectrum of large Hermitian matrices, *Linear Algebra Appl.* 435, 480–493.

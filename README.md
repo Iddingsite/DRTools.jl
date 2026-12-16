@@ -158,7 +158,7 @@ Powell-Hestenes updates (VEVP shear bands) it can stop early.
 
 Each function has an in-place form (`diagonal_preconditioner!`, `probe!`, `λmax_gershgorin!`, `λmax_lanczos!`,
 `fsai_preconditioner!`, `patch_preconditioner!`) that works in a preallocated `ProbeWorkspace`, `LanczosWorkspace`,
-`FSAIPreconditioner` or `CornerPatches`. On the CPU, the in-place forms do not allocate (from
+`FSAIPreconditioner` or `VertexPatches`. On the CPU, the in-place forms do not allocate (from
 Julia 1.11; a few kB per call on 1.10) and are type-stable, which suits repeated calls inside a DR loop:
 
 ```julia
@@ -175,7 +175,7 @@ l  = λmax_lanczos!(lw, residual!, R, x, args...; mask, D=pc.D, k=5, v0=l.u, bou
 | `λmax_lanczos` | Ritz value `θ` (lower bound), upper estimates `θ + abs(β_k)` and `θ + abs(β_k z_k)`, Ritz vector `u` | `k + 2` |
 | `fsai_preconditioner` | FSAI preconditioner `M = GᵀG` (same-field pattern, closed form), used in place of the Jacobi preconditioner in `dr_update!`, `update_dr_parameters!` and `λmax_lanczos!` (keyword `M`) | as `diagonal_preconditioner`, `period ≥ 2w + 1` |
 | `MultilevelPreconditioner` | BPX (Bramble-Pasciak-Xu) or V-cycle preconditioner from rediscretised levels (user-provided coarse problems), for `dr_update!` and AR-DR; λmax of `M A` by `λmax_multilevel!` | setup: probing per level; application: BPX ≈ 3, V-cycle ≈ 9 Jacobi iterations |
-| `patch_preconditioner` | corner patches on 2D staggered `(Vx, Vy)`: additive Schwarz on the 4×4 blocks around each grid corner, robust where a grad-div (penalty, bulk viscosity) term dominates the viscosity; used in place of the Jacobi preconditioner in `dr_update!`, `update_dr_parameters!` and `λmax_lanczos!` (keyword `M`) | `12 + 2` in 2D (periods 2 × 3 per field) |
+| `patch_preconditioner` | vertex patches on 2D staggered `(Vx, Vy)`: additive Schwarz on the 4×4 blocks around each grid vertex, robust where a grad-div (penalty, bulk viscosity) term dominates the viscosity; used in place of the Jacobi preconditioner in `dr_update!`, `update_dr_parameters!` and `λmax_lanczos!` (keyword `M`) | `12 + 2` in 2D (periods 2 × 3 per field) |
 | `update_dr_parameters!` | DR parameters α, β of a `DRParams`: λmin by Rayleigh quotient (damping), or AR-DR | 2 reductions per `nout` (AR-DR: 1 per `nrestart`) |
 | `extrapolate!` | the initial guess of a time step: extrapolation of the previous solutions | 0 (no reduction) |
 
@@ -204,7 +204,7 @@ The test suite (`test/`, own environment) compares every estimator with exact re
   resolution on the 1D Poisson and 2D Stokes prototypes, JLArrays and Metal (Float32);
 - the FSAI preconditioner, against the dense FSAI and in DR solves (30–45 % fewer iterations than Jacobi on the
   prototypes);
-- the corner patches, against a dense additive Schwarz, a direct solve with a weak inclusion (converged inside it,
+- the vertex patches, against a dense additive Schwarz, a direct solve with a weak inclusion (converged inside it,
   where Jacobi is not) and in the shear-band time loop (27–43 % fewer iterations than Jacobi);
 - the GPU code paths, with [JLArrays](https://github.com/JuliaGPU/GPUArrays.jl) in Float32 and Float64;
 - no allocation and type stability of the in-place functions.

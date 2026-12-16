@@ -72,7 +72,7 @@ residual evaluation per step. `s = ±1` makes `B` positive (`R = A x - b` or `R 
 - `M`: an [`FSAIPreconditioner`](@ref) (built by [`fsai_preconditioner!`](@ref)) instead of `D`: λmax of `M A`, by
   Lanczos on `B = s G A Gᵀ` (same spectrum), through the residual `G R(x₀ + Gᵀ y)` in the variables `y` (`x₀ = 0` or
   the current `x`, see `base`). `u` is then in the variables `y` (pass it as `v0` to a later call with `M`). Or
-  [`CornerPatches`](@ref): λmax of `M⁻¹A`, by Lanczos on `A M⁻¹` in the `M⁻¹` inner product (needs only `M⁻¹`; `u` is then in
+  [`VertexPatches`](@ref): λmax of `M⁻¹A`, by Lanczos on `A M⁻¹` in the `M⁻¹` inner product (needs only `M⁻¹`; `u` is then in
   the space of the residuals: pass it as `v0` to a later call with `M`).
 - `base = :current`: `A v = (R(x + h v) - R(x)) / h` (Jacobian at `x`); `:zero`: `A v = (R(h v) - R(0)) / h`, for
   an affine residual: no cancellation with a large `x` (recommended in Float32).

@@ -283,7 +283,7 @@ BPX needs 340–520 DR iterations from 128² to 2048² (Jacobi: 2100 to 6700 up 
 1024² on one CPU core; with 10 inclusions of viscosity contrast 10⁶ it needs 6000–12000, flat from 256² on.
 No allocation and type stability of the applications, the DR update and the λmax estimate (`test_allocations.jl`).
 
-## Corner patches
+## Vertex patches
 
 `test/test_patches.jl`:
 
@@ -291,7 +291,7 @@ No allocation and type stability of the applications, the DR update and the λma
   round-off, for both layouts (interior nodes; all nodes with the boundary fixed by a mask) and with masks.
 - `λmax_lanczos!(…; M)` matches the largest eigenvalue of `M⁻¹A`; a warm restart from its Ritz vector (k = 5,
   `bound = :sharp`) does not underestimate it. The λmin Rayleigh quotient of an eigenvector returns its eigenvalue.
-- A weak inclusion (η = 1e-6, γ/η ≈ 1e7), against a direct solve: corner patches converge everywhere (error below
+- A weak inclusion (η = 1e-6, γ/η ≈ 1e7), against a direct solve: vertex patches converge everywhere (error below
   1e-6 inside the inclusion at a residual of 1e-10), Jacobi does not converge inside the inclusion (at least 100 times
   worse), and patches take fewer iterations. λ-based damping converges too.
 - The JLArrays code paths against the CPU in Float32 and Float64 (blocks, solve, DR update, λmax), no allocation and
@@ -305,10 +305,10 @@ inclusions, relative to the solution norm:
 | | residual 1e-6 | residual 1e-8 |
 |---|---|---|
 | Jacobi | 6.0e-3 | 6.0e-3 |
-| corner patches | 2.9e-4 | 7.3e-6 |
+| vertex patches | 2.9e-4 | 7.3e-6 |
 
 Shear bands, 50 steps, AR-DR (restart test every 5 iterations), λmax by Lanczos, ϵ = 1e-5; DR iterations, Jacobi →
-corner patches (the first run of each series includes compilation and is left out of the speed-ups):
+vertex patches (the first run of each series includes compilation and is left out of the speed-ups):
 
 | | cells | one inclusion | one inclusion, linear extrapolation | ten inclusions | ten inclusions, linear extrapolation |
 |---|---|---|---|---|---|

@@ -351,20 +351,20 @@ end
   Powell-Hestenes penalty relative to the viscosity it grows like √(γ/η). On coarse levels too small for the
   coefficient structure (thin layers), the V-cycle can lose its advantage.
 
-## Corner patches
+## Vertex patches
 
-On a 2D staggered grid, [`patch_preconditioner!`](@ref) solves exactly, for each grid corner, the 4×4 block of the two
+On a 2D staggered grid, [`patch_preconditioner!`](@ref) solves exactly, for each grid vertex, the 4×4 block of the two
 Vx and two Vy around it, and adds the corrections of the overlapping patches (additive Schwarz):
 
-    M⁻¹ r = Σ_corners Pᵀ (P A Pᵀ)⁻¹ P r
+    M⁻¹ r = Σ_vertices Pᵀ (P A Pᵀ)⁻¹ P r
 
-`P r` picks the corner's four residuals, `P A Pᵀ` is the block of the Jacobian coupling them, and `Pᵀ` puts the four
-solved values back; each velocity belongs to two corners and receives both corrections. Jacobi is the same formula
+`P r` picks the vertex's four residuals, `P A Pᵀ` is the block of the Jacobian coupling them, and `Pᵀ` puts the four
+solved values back; each velocity belongs to two vertices and receives both corrections. Jacobi is the same formula
 with patches of one unknown. The blocks are probed from the residual and inverted once per refresh; the application is
 fused with the DR update:
 
 ```julia
-M  = CornerPatches(R, x)                                   # once; x = (Vx, Vy)
+M  = VertexPatches(R, x)                                   # once; x = (Vx, Vy)
 l  = patch_preconditioner!(M, residual!, R, x, args...; mask)
 lw = LanczosWorkspace(R, x; k=20)
 dr = DRParams(; s=l.s, ardr=true)                          # or λ-based damping
@@ -382,9 +382,9 @@ end
   (one unknown) and preconditioners acting on one field at a time cannot represent a local divergence-free field, so
   they leave these modes unconverged, and residual-based stopping tests do not notice: tightening the tolerance does
   not reduce the error inside the inclusions. The smallest divergence-free field of a staggered grid is the circulation
-  of the four velocities around a corner, which each patch contains, so corner patches converge these modes.
+  of the four velocities around a vertex, which each patch contains, so vertex patches converge these modes.
 - **Layout.** `x = (Vx, Vy)`, one-based: `Vx` of size `(ncx ± 1) × ncy`, `Vy` of size `ncx × (ncy ± 1)` (interior
-  nodes only, or all nodes with the boundary ones fixed by the mask). Members of a corner outside the arrays or fixed
+  nodes only, or all nodes with the boundary ones fixed by the mask). Members of a vertex outside the arrays or fixed
   by the mask are identity rows of its block.
 - **Requirements.** A symmetric positive definite operator and stencils of half-width 1 (each field on itself and on
   the other). The probing uses colours of period 2 along each field's own direction and 3 across (6 per field, 12
@@ -398,7 +398,7 @@ end
   the space of the residuals; pass it as `v0` for warm restarts. λmin (λ-based damping) comes from a Rayleigh quotient
   that needs one application of `M⁻¹` every `nout` iterations. AR-DR needs neither.
 - **Cost.** About twice the Jacobi update, so 1.15–1.2 times the time of a Jacobi iteration once the residual is
-  counted (GPU: one kernel per field, each unknown solving its rows of its two corners; CPU: each corner solved once,
+  counted (GPU: one kernel per field, each unknown solving its rows of its two vertices; CPU: each vertex solved once,
   then gathered, in vectorised loops). The refresh (probing and factorisation) costs about 18 residual evaluations.
 - **When it helps.** Wherever the grad-div term dominates somewhere: weak inclusions, large penalties, nearly
   incompressible or low-porosity materials. In the visco-elasto-plastic shear bands (one and ten weak inclusions), it

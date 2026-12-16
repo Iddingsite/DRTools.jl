@@ -1,7 +1,7 @@
-# Corner patches: dense additive Schwarz reference, λmax of M⁻¹A, DR solves (void inclusion vs a direct solve), masks,
+# Vertex patches: dense additive Schwarz reference, λmax of M⁻¹A, DR solves (void inclusion vs a direct solve), masks,
 # GPU path (JLArrays), allocations.
 
-"Dense additive Schwarz M⁻¹ = Σ_corners Pᵀ (s P A Pᵀ)⁻¹ P from the dense Jacobian A (columns in vcat(vec.(x)) order)."
+"Dense additive Schwarz M⁻¹ = Σ_vertices Pᵀ (s P A Pᵀ)⁻¹ P from the dense Jacobian A (columns in vcat(vec.(x)) order)."
 function dense_patches(A, x, s; mask=nothing)
     Vx, Vy = x
     ncx, ncy = size(Vy, 1), size(Vx, 2)
@@ -23,7 +23,7 @@ function dense_patches(A, x, s; mask=nothing)
     return Mi
 end
 flat(t) = vcat(vec.(Array.(t))...)
-"AR-DR iterations to ‖R‖ ≤ tol ‖R₀‖ with the preconditioner P (Jacobi vector or CornerPatches) and λmax."
+"AR-DR iterations to ‖R‖ ≤ tol ‖R₀‖ with the preconditioner P (Jacobi vector or VertexPatches) and λmax."
 function ardr_solve!(res!, R, x, args, P, s, λ; mask=nothing, tol=1e-8, itmax=200_000)
     p = DRParams(eltype(R[1]); s, ardr=true, nrestart=5); set_λmax!(p, 1.02λ)
     d, R0 = zeros_like(R), zeros_like(R)
@@ -37,7 +37,7 @@ function ardr_solve!(res!, R, x, args, P, s, λ; mask=nothing, tol=1e-8, itmax=2
     return itmax
 end
 
-@testset "corner patches" begin
+@testset "vertex patches" begin
     @testset "solve and DR update = dense additive Schwarz (interior and full layouts)" begin
         R, x, args, _ = setup_stokes2D(10, 8; ηi=1e-3, γfact=30.0)
         A = dense_jacobian(residual_stokes2D!, R, x, args...)
@@ -65,7 +65,7 @@ end
             return nothing
         end
         Rfull = (zeros(size(xfull[1])), zeros(size(xfull[2])))
-        Mf = CornerPatches(Rfull, xfull)
+        Mf = VertexPatches(Rfull, xfull)
         @test (Mf.sx, Mf.sy) == (0, 0) && (l.M.sx, l.M.sy) == (1, 1)
         patch_preconditioner!(Mf, res_full!, Rfull, xfull, argsf...; mask=mfull, base=:zero)
         rf = map(c -> rand(size(c)...), Rfull); zf = zeros_like(rf)
@@ -152,10 +152,10 @@ end
         u = map(copy, x); d = map(c -> ones(size(c)), x)
         dr_update!(u, d, r, l.M, p; mask=m)
         @test d[1][3, 4] == 0 && u[1][3, 4] == x[1][3, 4] && d[2][5, 2] == 0
-        @test_throws ArgumentError CornerPatches(R[1], x[1])                                   # one field
-        @test_throws ArgumentError CornerPatches((zeros(5, 4), zeros(5, 3)), (zeros(5, 4), zeros(5, 3)))   # not staggered
+        @test_throws ArgumentError VertexPatches(R[1], x[1])                                   # one field
+        @test_throws ArgumentError VertexPatches((zeros(5, 4), zeros(5, 3)), (zeros(5, 4), zeros(5, 3)))   # not staggered
         @test_throws DimensionMismatch dr_update!(u, (zeros(3, 3), d[2]), r, l.M, p)
-        @test_throws ArgumentError λmax_lanczos(residual_stokes2D!, R, x, args...; M=CornerPatches(R, x), k=5)
+        @test_throws ArgumentError λmax_lanczos(residual_stokes2D!, R, x, args...; M=VertexPatches(R, x), k=5)
     end
 
     @testset "GPU code path (JLArrays), $Tf" for Tf in (Float32, Float64)
@@ -186,7 +186,7 @@ end
 
     @testset "no allocation, type stability" begin
         R, x, args, _ = setup_stokes2D(12; ηi=1e-3)
-        M = CornerPatches(R, x)
+        M = VertexPatches(R, x)
         pp(M, R, x) = patch_preconditioner!(M, residual_stokes2D!, R, x, args...; base=:zero)
         pp(M, R, x)
         @test allocs(pp, M, R, x) <= ALLOC_LIMIT

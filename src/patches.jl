@@ -1,77 +1,81 @@
-# Corner (star) patches of a 2D staggered velocity field: additive Schwarz on the 4×4 blocks of the two Vx and two Vy
-# around each grid corner.
+# Vertex (star) patches of a 2D staggered velocity field: additive Schwarz on the 4×4 blocks of the two Vx and two Vy
+# around each grid vertex.
 #
 # Why. A grad-div term γ ∇(∇·v) (penalty or Powell-Hestenes term, bulk viscosity of a compressible material) much
 # larger than the viscosity η makes the divergence-free velocity fields near-null modes of the momentum operator.
 # Point (Jacobi) and single-field line preconditioners cannot represent a local divergence-free field, so where
 # γ/η ≫ 1 (e.g. weak inclusions) they leave these modes unconverged, invisibly to residual-based stopping tests. The
-# smallest local divergence-free field of a staggered grid is the circulation of the four velocities around a corner
-# (the discrete curl of a corner stream function): patches containing them are robust in γ/η (Schöberl 1999; Farrell,
+# smallest local divergence-free field of a staggered grid is the circulation of the four velocities around a vertex
+# (the discrete curl of a vertex stream function): patches containing them are robust in γ/η (Schöberl 1999; Farrell,
 # Mitchell & Wechsung 2019).
 #
-# Layout. Corner (i, j), i ∈ 1:ncx+1, j ∈ 1:ncy+1, with ncx = size(Vy, 1), ncy = size(Vx, 2); its members:
+# Layout. Vertex (i, j), i ∈ 1:ncx+1, j ∈ 1:ncy+1, with ncx = size(Vy, 1), ncy = size(Vx, 2); its members:
 #   1: Vx[i - sx, j - 1] (below), 2: Vx[i - sx, j] (above), 3: Vy[i - 1, j - sy] (left), 4: Vy[i, j - sy] (right),
 # sx = 1 if Vx holds the interior nodes only (size(Vx, 1) = ncx - 1), 0 if all (ncx + 1); likewise sy. Members
 # outside the arrays or fixed (mask) are identity rows of the block.
 #
 # Probing. One colour probing per field, period 2 along the field's own direction and 3 across (Vx: (2, 3), Vy: (3, 2);
-# 6 colours per field in 2D): the stencils have half-width 1, and the patches only need the couplings within a corner
+# 6 colours per field in 2D): the stencils have half-width 1, and the patches only need the couplings within a vertex
 # (Vx with itself, with its neighbour across, with the four Vy around it). Two Vx two apart along x are never in one
 # patch, and a Vy row couples to two consecutive Vx columns only, so period 2 is unambiguous along x (likewise Vy along
-# y); along y the Vx above and below a corner are in the same patch, so period 3. For each colour the probe kernel
-# runs only on the two strided sets of corners that hold a perturbed member. Blocks are symmetrised.
+# y); along y the Vx above and below a vertex are in the same patch, so period 3. For each colour the probe kernel
+# runs only on the two strided sets of vertices that hold a perturbed member. Blocks are symmetrised.
 #
-# Storage. Per corner, the 10 entries of the symmetric block (upper triangle, column by column: 11, 12, 22, 13, 23, 33,
+# Storage. Per vertex, the 10 entries of the symmetric block (upper triangle, column by column: 11, 12, 22, 13, 23, 33,
 # 14, 24, 34, 44), overwritten by those of its inverse: 10 arrays of size (ncx + 1) × (ncy + 1) (structure of arrays,
 # coalesced GPU loads). Factorisation: StaticArrays in each thread, on the block scaled to a unit diagonal.
 #
-# Application. Each unknown sums the rows of the inverses of its two corners (no write conflicts), fused with the DR
+# Application. Each unknown sums the rows of the inverses of its two vertices (no write conflicts), fused with the DR
 # update. λmax of M⁻¹A: Lanczos on A M⁻¹ in the M⁻¹ inner product (only M⁻¹ products). λmin: the Rayleigh quotient
 # (R - R0)ᵀ M⁻¹ (R - R0) / |Δuᵀ(R - R0)|.
 
 """
-    M = CornerPatches(R, x)
+    M = VertexPatches(R, x)
 
-Workspace and state of the corner-patch preconditioner for 2D staggered velocity fields `x = (Vx, Vy)` (and their
+Workspace and state of the vertex-patch preconditioner for 2D staggered velocity fields `x = (Vx, Vy)` (and their
 residual `R`, same structure), on any backend. `Vx` has `ncy` rows of nodes along y and `ncx - 1` (interior nodes) or
 `ncx + 1` (all nodes) along x, `Vy` has `ncx` columns and `ncy ∓ 1` nodes along y; one-based indices. Filled by
 [`patch_preconditioner!`](@ref); passed to [`dr_update!`](@ref) and [`update_dr_parameters!`](@ref) in place of the
 Jacobi preconditioner (the diagonal from [`diagonal_preconditioner`](@ref)), and to [`λmax_lanczos!`](@ref) (keyword
 `M`) and [`patch_solve!`](@ref).
+
+The patch of a grid vertex is the two Vx and two Vy whose faces meet at it (its "star"): additive Schwarz on these sets
+is the vertex-star, or Arnold–Falk–Winther, relaxation of grad-div problems (MAC velocities are the degrees of freedom
+of the lowest-order Raviart–Thomas element).
 """
-struct CornerPatches{C<:AbstractMatrix,X<:Tuple,Y<:Tuple}
-    sx::Int                 # Vx index along x = corner index - sx
-    sy::Int                 # Vy index along y = corner index - sy
-    B::NTuple{10,C}         # per corner: block entries, then those of its inverse (upper triangle, column-wise)
+struct VertexPatches{C<:AbstractMatrix,X<:Tuple,Y<:Tuple}
+    sx::Int                 # Vx index along x = vertex index - sx
+    sy::Int                 # Vy index along y = vertex index - sy
+    B::NTuple{10,C}         # per vertex: block entries, then those of its inverse (upper triangle, column-wise)
     x0::X
     xb::X
     R0::Y
     W::X                    # work: R - R0
     Z::X                    # work: M⁻¹ (R - R0)
-    Y::NTuple{4,C}          # CPU work: per corner, its inverse block times its values of r
+    Y::NTuple{4,C}          # CPU work: per vertex, its inverse block times its values of r
     s::Base.RefValue{Int}
 end
-function CornerPatches(R, x)
+function VertexPatches(R, x)
     Rs, xs = comps(R), comps(x)
     check_fields(Rs, xs)
     (length(xs) == 2 && all(c -> ndims(c) == 2, xs)) ||
-        throw(ArgumentError("CornerPatches: x = (Vx, Vy), two 2D fields"))
+        throw(ArgumentError("VertexPatches: x = (Vx, Vy), two 2D fields"))
     foreach(Base.require_one_based_indexing, xs)
     Vx, Vy = xs
     ncx, ncy = size(Vy, 1), size(Vx, 2)
     dx, dy = ncx + 1 - size(Vx, 1), ncy + 1 - size(Vy, 2)
     (dx in (0, 2) && dy in (0, 2)) || throw(ArgumentError(
-        "CornerPatches: sizes $(size(Vx)), $(size(Vy)) are not a staggered (Vx, Vy) pair: expected Vx " *
+        "VertexPatches: sizes $(size(Vx)), $(size(Vy)) are not a staggered (Vx, Vy) pair: expected Vx " *
         "(ncx ± 1) × ncy and Vy ncx × (ncy ± 1)"))
     T = realtype(xs)
-    corner() = fill!(similar(Vx, T, ncx + 1, ncy + 1), zero(T))
-    return CornerPatches(dx ÷ 2, dy ÷ 2, ntuple(_ -> corner(), Val(10)), fsimilar(xs), fsimilar(xs), fsimilar(Rs),
-                         fsimilar(xs), fsimilar(xs), ntuple(_ -> corner(), Val(4)), Ref(0))
+    vertex() = fill!(similar(Vx, T, ncx + 1, ncy + 1), zero(T))
+    return VertexPatches(dx ÷ 2, dy ÷ 2, ntuple(_ -> vertex(), Val(10)), fsimilar(xs), fsimilar(xs), fsimilar(Rs),
+                         fsimilar(xs), fsimilar(xs), ntuple(_ -> vertex(), Val(4)), Ref(0))
 end
 
 # --- layout ------------------------------------------------------------------------------------------------------------
 
-"Field (1: Vx, 2: Vy) and indices of member k of corner (i, j)."
+"Field (1: Vx, 2: Vy) and indices of member k of vertex (i, j)."
 @inline function patch_member(k, i, j, sx, sy)
     k == 1 && return (1, i - sx, j - 1)
     k == 2 && return (1, i - sx, j)
@@ -79,13 +83,13 @@ end
     return (2, i, j - sy)
 end
 @inline inbounds2(A, a, b) = (1 <= a <= size(A, 1)) & (1 <= b <= size(A, 2))
-"Member k of corner (i, j) is an unknown (inside its array, not fixed)."
+"Member k of vertex (i, j) is an unknown (inside its array, not fixed)."
 @inline function member_ok(Fx, Fy, mx, my, k, i, j, sx, sy)
     f, a, b = patch_member(k, i, j, sx, sy)
     return f == 1 ? inbounds2(Fx, a, b) && isunknown(mx, CartesianIndex(a, b)) :
                     inbounds2(Fy, a, b) && isunknown(my, CartesianIndex(a, b))
 end
-"Value of field (Fx, Fy) at member k of corner (i, j); 0 if it is not an unknown."
+"Value of field (Fx, Fy) at member k of vertex (i, j); 0 if it is not an unknown."
 @inline function member_val(Fx, Fy, mx, my, k, i, j, sx, sy)
     f, a, b = patch_member(k, i, j, sx, sy)
     T = eltype(Fx)
@@ -103,7 +107,7 @@ end
 # --- kernels -----------------------------------------------------------------------------------------------------------
 
 """
-Probing, one colour: corner (i, j) = start + (I - 1) .* step (a corner whose member k is perturbed) reads the response
+Probing, one colour: vertex (i, j) = start + (I - 1) .* step (a vertex whose member k is perturbed) reads the response
 of its members' rows to member k.
 """
 @inline function patch_probe_member_at!(I, Cv, B, Rx, Ry, R0x, R0y, Fx, Fy, mx, my, k, start, step, ih, sx, sy)
@@ -144,7 +148,7 @@ sign): its amplification is bounded by `1/τ`.
 end
 
 """
-Corner I: the block (sign s, identity rows for missing or fixed members) replaced by its inverse, computed on the block
+Vertex I: the block (sign s, identity rows for missing or fixed members) replaced by its inverse, computed on the block
 scaled to a unit diagonal by a Cholesky factorisation with pivots clamped at 16 eps ([`spd_inverse`](@ref)): its
 divergence-free direction can have a relative eigenvalue (≈ η/γ) below the floating-point resolution (Float32 in a
 weak inclusion), where rounding alone would make the block indefinite. A non-positive diagonal entry: NaN in B[1] (an
@@ -173,7 +177,7 @@ error).
     return nothing
 end
 
-"z at unknown I of field f = Σ over its two corners of (row of the corner's inverse) · (corner's values of r)."
+"z at unknown I of field f = Σ over its two vertices of (row of the vertex's inverse) · (vertex's values of r)."
 @inline function patch_z(I, f, B, rx, ry, mx, my, sx, sy)
     a, b = I[1], I[2]
     if f == 1                                              # Vx: above-member (2) of (a+sx, b), below-member (1) of (a+sx, b+1)
@@ -210,42 +214,42 @@ end
     return nothing
 end
 
-# --- CPU: two passes (each corner solved once, vectorised loops) -----------------------------------------------------
+# --- CPU: two passes (each vertex solved once, vectorised loops) -----------------------------------------------------
 
 @inline mval(r, ::Nothing, a, b) = @inbounds r[a, b]
 @inline mval(r, m, a, b) = @inbounds ifelse(iszero(m[a, b]), zero(eltype(r)), r[a, b])
-"Inverse block of corner (i, j) as an SMatrix."
-@inline function corner_inverse(B, i, j)
+"Inverse block of vertex (i, j) as an SMatrix."
+@inline function vertex_inverse(B, i, j)
     @inbounds b1, b2, b3, b4, b5 = B[1][i, j], B[2][i, j], B[3][i, j], B[4][i, j], B[5][i, j]
     @inbounds b6, b7, b8, b9, b10 = B[6][i, j], B[7][i, j], B[8][i, j], B[9][i, j], B[10][i, j]
     return SMatrix{4,4}(b1, b2, b4, b7, b2, b3, b5, b8, b4, b5, b6, b9, b7, b8, b9, b10)
 end
-@inline function store_corner!(Y, i, j, y)
+@inline function store_vertex!(Y, i, j, y)
     @inbounds Y[1][i, j] = y[1]; @inbounds Y[2][i, j] = y[2]; @inbounds Y[3][i, j] = y[3]; @inbounds Y[4][i, j] = y[4]
     return nothing
 end
-"Pass 1: Y[·][i, j] = (inverse block of corner (i, j)) · (its values of r). Interior corners without bounds checks."
-function corner_solve_cpu!(Y, B, rx, ry, mx, my, sx, sy)
+"Pass 1: Y[·][i, j] = (inverse block of vertex (i, j)) · (its values of r). Interior vertices without bounds checks."
+function vertex_solve_cpu!(Y, B, rx, ry, mx, my, sx, sy)
     nc1, nc2 = size(B[1])
     @inbounds for j in 2:nc2-1
         @simd for i in 2:nc1-1
             r = SVector(mval(rx, mx, i - sx, j - 1), mval(rx, mx, i - sx, j), mval(ry, my, i - 1, j - sy),
                         mval(ry, my, i, j - sy))
-            store_corner!(Y, i, j, corner_inverse(B, i, j) * r)
+            store_vertex!(Y, i, j, vertex_inverse(B, i, j) * r)
         end
     end
     for j in 1:nc2, i in (1, nc1)                          # boundary ring: members may be missing
-        corner_solve_edge!(Y, B, i, j, rx, ry, mx, my, sx, sy)
+        vertex_solve_edge!(Y, B, i, j, rx, ry, mx, my, sx, sy)
     end
     for j in (1, nc2), i in 2:nc1-1
-        corner_solve_edge!(Y, B, i, j, rx, ry, mx, my, sx, sy)
+        vertex_solve_edge!(Y, B, i, j, rx, ry, mx, my, sx, sy)
     end
     return nothing
 end
-@inline function corner_solve_edge!(Y, B, i, j, rx, ry, mx, my, sx, sy)
+@inline function vertex_solve_edge!(Y, B, i, j, rx, ry, mx, my, sx, sy)
     r = SVector(member_val(rx, ry, mx, my, 1, i, j, sx, sy), member_val(rx, ry, mx, my, 2, i, j, sx, sy),
                 member_val(rx, ry, mx, my, 3, i, j, sx, sy), member_val(rx, ry, mx, my, 4, i, j, sx, sy))
-    store_corner!(Y, i, j, corner_inverse(B, i, j) * r)
+    store_vertex!(Y, i, j, vertex_inverse(B, i, j) * r)
 end
 "Pass 2, Vx: z[a, b] = Y₂[a+sx, b] + Y₁[a+sx, b+1]; Vy: z[a, b] = Y₄[a, b+sy] + Y₃[a+1, b+sy]."
 @inline patch_zx(Y, a, b, sx) = @inbounds Y[2][a+sx, b] + Y[1][a+sx, b+1]
@@ -285,10 +289,10 @@ end
 
 """
 Perturb each colour of each field in turn (periods: [`patch_periods`](@ref)), evaluate, accumulate the blocks of the
-corners holding a perturbed member: a Vx at (a, b) is member 2 of corner (a + sx, b) and member 1 of (a + sx, b + 1);
-a Vy at (a, b) is member 4 of corner (a, b + sy) and member 3 of (a + 1, b + sy).
+vertices holding a perturbed member: a Vx at (a, b) is member 2 of vertex (a + sx, b) and member 1 of (a + sx, b + 1);
+a Vy at (a, b) is member 4 of vertex (a, b + sy) and member 3 of (a + 1, b + sy).
 """
-function patch_probe_colours!(M::CornerPatches, residual!::F, R, x, args::Tuple, th, ih, ms) where {F}
+function patch_probe_colours!(M::VertexPatches, residual!::F, R, x, args::Tuple, th, ih, ms) where {F}
     Rs, xs = comps(R), comps(x)
     Fx, Fy = xs
     ps = patch_periods(xs)
@@ -299,20 +303,20 @@ function patch_probe_colours!(M::CornerPatches, residual!::F, R, x, args::Tuple,
             xv, xbv, mv = colour_view(xc, c, p), colour_view(xbc, c, p), colour_view(mc, c, p)
             launch!(perturb_at!, xv, xbv, mv, th)                  # x = xb + h e_c (x = xb elsewhere)
             residual!(R, x, args...)
-            if f == 1                                              # (member, first corner) of the two sets
-                probe_corners!(M, Rs, Fx, Fy, ms, 2, (c[1] + M.sx, c[2]), p, ih)
-                probe_corners!(M, Rs, Fx, Fy, ms, 1, (c[1] + M.sx, c[2] + 1), p, ih)
+            if f == 1                                              # (member, first vertex) of the two sets
+                probe_vertices!(M, Rs, Fx, Fy, ms, 2, (c[1] + M.sx, c[2]), p, ih)
+                probe_vertices!(M, Rs, Fx, Fy, ms, 1, (c[1] + M.sx, c[2] + 1), p, ih)
             else
-                probe_corners!(M, Rs, Fx, Fy, ms, 4, (c[1], c[2] + M.sy), p, ih)
-                probe_corners!(M, Rs, Fx, Fy, ms, 3, (c[1] + 1, c[2] + M.sy), p, ih)
+                probe_vertices!(M, Rs, Fx, Fy, ms, 4, (c[1], c[2] + M.sy), p, ih)
+                probe_vertices!(M, Rs, Fx, Fy, ms, 3, (c[1] + 1, c[2] + M.sy), p, ih)
             end
             launch!(restore_at!, xv, xbv)                          # x = xb again
         end
     end
     return nothing
 end
-"Probe kernel on the corners start:step:end (member k perturbed in each)."
-function probe_corners!(M::CornerPatches, Rs, Fx, Fy, ms, k, start, step, ih)
+"Probe kernel on the vertices start:step:end (member k perturbed in each)."
+function probe_vertices!(M::VertexPatches, Rs, Fx, Fy, ms, k, start, step, ih)
     nc = size(M.B[1])
     (start[1] <= nc[1] && start[2] <= nc[2]) || return nothing
     Cv = view(M.B[1], start[1]:step[1]:nc[1], start[2]:step[2]:nc[2])
@@ -322,7 +326,7 @@ function probe_corners!(M::CornerPatches, Rs, Fx, Fy, ms, k, start, step, ih)
 end
 
 "Sign of the probed diagonals of the blocks: +1 (R = A x - b) or -1 (R = b - A x)."
-function patch_sign(M::CornerPatches)
+function patch_sign(M::VertexPatches)
     d = (M.B[1], M.B[3], M.B[6], M.B[10])
     dmax, dmin = fmax(identity, d), -fmax(-, d)
     tol = 1000 * eps(realtype(d)) * max(dmax, -dmin)
@@ -336,9 +340,9 @@ end
     l = patch_preconditioner!(M, residual!, R, x, args...; mask=nothing, h=1, base=:current)
     l = patch_preconditioner(residual!, R, x, args...; kw...)
 
-Corner-patch preconditioner of a DR scheme for 2D staggered velocity fields `x = (Vx, Vy)` (see
-[`CornerPatches`](@ref)): additive Schwarz on the blocks of the Jacobian `A = ∂R/∂x` of `residual!(R, x, args...)`
-restricted to the two Vx and two Vy around each grid corner, `M⁻¹ = Σ_corners Pᵀ (P A Pᵀ)⁻¹ P`, the blocks probed
+Vertex-patch preconditioner of a DR scheme for 2D staggered velocity fields `x = (Vx, Vy)` (see
+[`VertexPatches`](@ref)): additive Schwarz on the blocks of the Jacobian `A = ∂R/∂x` of `residual!(R, x, args...)`
+restricted to the two Vx and two Vy around each grid vertex, `M⁻¹ = Σ_vertices Pᵀ (P A Pᵀ)⁻¹ P`, the blocks probed
 (one colour probing per field, periods (2, 3) for Vx and (3, 2) for Vy: 12 residual evaluations, plus two),
 symmetrised and inverted.
 Requirements: stencils of half-width 1 (each field on itself and on the other), a positive diagonal (otherwise an
@@ -348,7 +352,7 @@ divergence-free eigenvalue below the precision, e.g. Float32 in a very weak incl
 
 These blocks contain the local divergence-free velocity fields, which a grad-div term (penalty, Powell-Hestenes or
 bulk-viscosity term `γ ∇(∇·v)`) does not resist: where `γ ≫ η` (e.g. weak inclusions) they are near-null modes of
-`A` that Jacobi or single-field line preconditioners leave unconverged, unseen by residual-based stopping tests. Corner
+`A` that Jacobi or single-field line preconditioners leave unconverged, unseen by residual-based stopping tests. Vertex
 patches converge them. λmax of `M⁻¹A` is about 4 (overlap of the patches), as for Jacobi; estimate it with
 [`λmax_lanczos!`](@ref) (keyword `M`).
 
@@ -358,7 +362,7 @@ patches converge them. λmax of `M⁻¹A` is about 4 (overlap of the patches), a
 Returns `(; M, s, nres)`: `s = ±1` the sign of the diagonal, `nres` the number of residual evaluations. `x` is restored
 on return and `R` holds `R(x)`. Does not allocate on the CPU.
 """
-function patch_preconditioner!(M::CornerPatches, residual!::F, R, x, args::Vararg{Any,N}; mask=nothing, h=1,
+function patch_preconditioner!(M::VertexPatches, residual!::F, R, x, args::Vararg{Any,N}; mask=nothing, h=1,
                                base=:current) where {F,N}
     Rs, xs = comps(R), comps(x)
     check_fields(Rs, xs)
@@ -393,20 +397,20 @@ end
 """
     l = patch_preconditioner(residual!, R, x, args...; mask=nothing, h=1, base=:current)
 
-[`patch_preconditioner!`](@ref) in a new [`CornerPatches`](@ref) workspace (allocates it).
+[`patch_preconditioner!`](@ref) in a new [`VertexPatches`](@ref) workspace (allocates it).
 """
 patch_preconditioner(residual!::F, R, x, args::Vararg{Any,N}; kw...) where {F,N} =
-    patch_preconditioner!(CornerPatches(R, x), residual!, R, x, args...; kw...)
+    patch_preconditioner!(VertexPatches(R, x), residual!, R, x, args...; kw...)
 
 # --- application -------------------------------------------------------------------------------------------------------
 
 """
-    patch_solve!(z, M::CornerPatches, r; mask=nothing)
+    patch_solve!(z, M::VertexPatches, r; mask=nothing)
 
 `z = M⁻¹ r` (fields with the structure of the unknowns): each unknown sums the rows of the inverse blocks of its two
-corners. On fixed entries `z = 0`.
+vertices. On fixed entries `z = 0`.
 """
-function patch_solve!(z, M::CornerPatches, r; mask=nothing)
+function patch_solve!(z, M::VertexPatches, r; mask=nothing)
     zs, rs = comps(z), comps(r)
     check_same(zs, rs, "patch_solve!: r"); check_workspace(M.x0, zs, "patch_solve!")
     ms = masks(mask, zs)
@@ -415,7 +419,7 @@ function patch_solve!(z, M::CornerPatches, r; mask=nothing)
         launch!(patch_solve_at!, zs[1], 1, M.B, rs[1], rs[2], ms[1], ms[2], ms[1], M.sx, M.sy)
         launch!(patch_solve_at!, zs[2], 2, M.B, rs[1], rs[2], ms[1], ms[2], ms[2], M.sx, M.sy)
     else
-        corner_solve_cpu!(M.Y, M.B, rs[1], rs[2], ms[1], ms[2], M.sx, M.sy)
+        vertex_solve_cpu!(M.Y, M.B, rs[1], rs[2], ms[1], ms[2], M.sx, M.sy)
         patch_solve_cpu!(zs[1], M.Y, 1, ms[1], M.sx, M.sy)
         patch_solve_cpu!(zs[2], M.Y, 2, ms[2], M.sx, M.sy)
     end
@@ -423,26 +427,26 @@ function patch_solve!(z, M::CornerPatches, r; mask=nothing)
 end
 
 """
-    dr_update!(u, ∂u∂τ, R, M::CornerPatches, p::DRParams; mask=nothing)
+    dr_update!(u, ∂u∂τ, R, M::VertexPatches, p::DRParams; mask=nothing)
 
-The DR update with the corner-patch preconditioner (one kernel per field):
+The DR update with the vertex-patch preconditioner (one kernel per field):
 
     ∂u∂τ = β ∂u∂τ - s M⁻¹ R,    u += α ∂u∂τ
 
 on the unknowns (fixed entries unchanged; `∂u∂τ = 0` there). Sizes are checked (`DimensionMismatch`).
 """
-function dr_update!(u, ∂u∂τ, R, M::CornerPatches, p::DRParams; mask=nothing)
+function dr_update!(u, ∂u∂τ, R, M::VertexPatches, p::DRParams; mask=nothing)
     us, ds, Rs = comps(u), comps(∂u∂τ), comps(R)
     ms = masks(mask, us)
     check_same(ds, us, "dr_update!: ∂u∂τ"); check_same(Rs, us, "dr_update!: R"); check_masks(ms, us)
     check_workspace(M.x0, us, "dr_update!: M")
     T = eltype(ds[1])
     α, β, s = T(p.α), T(p.β), T(p.s)
-    if isgpu(ds[1])                                        # one kernel per field, each corner solved by its members
+    if isgpu(ds[1])                                        # one kernel per field, each vertex solved by its members
         launch!(patch_dr_at!, ds[1], us[1], 1, M.B, Rs[1], Rs[2], ms[1], ms[2], ms[1], M.sx, M.sy, α, β, s)
         launch!(patch_dr_at!, ds[2], us[2], 2, M.B, Rs[1], Rs[2], ms[1], ms[2], ms[2], M.sx, M.sy, α, β, s)
-    else                                                   # CPU: each corner solved once, then gathered
-        corner_solve_cpu!(M.Y, M.B, Rs[1], Rs[2], ms[1], ms[2], M.sx, M.sy)
+    else                                                   # CPU: each vertex solved once, then gathered
+        vertex_solve_cpu!(M.Y, M.B, Rs[1], Rs[2], ms[1], ms[2], M.sx, M.sy)
         patch_dr_cpu!(ds[1], us[1], M.Y, 1, ms[1], M.sx, M.sy, α, β, s)
         patch_dr_cpu!(ds[2], us[2], M.Y, 2, ms[2], M.sx, M.sy, α, β, s)
     end
@@ -450,14 +454,14 @@ function dr_update!(u, ∂u∂τ, R, M::CornerPatches, p::DRParams; mask=nothing
 end
 
 """
-    λmin_rayleigh(R, R0, ∂u∂τ, M::CornerPatches, α; mask=nothing)
+    λmin_rayleigh(R, R0, ∂u∂τ, M::VertexPatches, α; mask=nothing)
 
 Rayleigh-quotient estimate of the smallest eigenvalue of `M⁻¹A` from the last increment `Δu = α ∂u∂τ` and the residual
 change `R - R0 = s A Δu`, in the `A` inner product (only `M⁻¹` is available):
 `(R - R0)ᵀ M⁻¹ (R - R0) / (α |∂u∂τᵀ(R - R0)|)`. One application of `M⁻¹`. Used by [`update_dr_parameters!`](@ref)
 when `M` is passed in place of the Jacobi preconditioner.
 """
-function λmin_rayleigh(R, R0, ∂u∂τ, M::CornerPatches, α; mask=nothing)
+function λmin_rayleigh(R, R0, ∂u∂τ, M::VertexPatches, α; mask=nothing)
     Rs, R0s, ds = comps(R), comps(R0), comps(∂u∂τ)
     ms = masks(mask, ds)
     tforeach((wc, rc, r0c) -> (wc .= rc .- r0c), M.W, Rs, R0s)
@@ -493,11 +497,11 @@ end
 # (in the A inner product they would, and lose orthogonality in Float32). The q_j are kept in lw.Q, so the Ritz vector
 # u = Σ c_j q_j is in the space of the start vector (a warm restart with v0 = u is consistent); z_j in lw.W, M⁻¹ w in
 # lw.vp, w in lw.w.
-function λmax_lanczos_M!(lw::LanczosWorkspace, M::CornerPatches, residual!::F, R, x, args::Tuple;
+function λmax_lanczos_M!(lw::LanczosWorkspace, M::VertexPatches, residual!::F, R, x, args::Tuple;
                          mask, k, v0, h, bound, base, reorthogonalize, seed) where {F}
     bound in (:ritz, :safe, :sharp) || throw(ArgumentError("bound: :ritz, :safe or :sharp"))
     1 <= k <= kmax(lw) || throw(ArgumentError("k = $k: 1 ≤ k ≤ $(kmax(lw)) (LanczosWorkspace size)"))
-    reorthogonalize && throw(ArgumentError("λmax_lanczos! with CornerPatches: reorthogonalize is not supported"))
+    reorthogonalize && throw(ArgumentError("λmax_lanczos! with VertexPatches: reorthogonalize is not supported"))
     Rs, xs = comps(R), comps(x)
     check_fields(Rs, xs)
     check_workspace(lw.x0, xs, "x"); check_workspace(lw.R0, Rs, "R"); check_workspace(M.x0, xs, "M")
@@ -505,7 +509,7 @@ function λmax_lanczos_M!(lw::LanczosWorkspace, M::CornerPatches, residual!::F, 
     T  = realtype(xs)
     th = T(h)
     s  = M.s[]
-    s == 0 && throw(ArgumentError("λmax_lanczos!: CornerPatches not built (patch_preconditioner!)"))
+    s == 0 && throw(ArgumentError("λmax_lanczos!: VertexPatches not built (patch_preconditioner!)"))
     copy2!(lw.x0, xs)
     if base === :zero
         fzero!(lw.xb)

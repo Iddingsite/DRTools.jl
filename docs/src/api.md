@@ -45,15 +45,15 @@ multilevel_apply!
 λmax_multilevel!
 ```
 
-## Corner patches
+## Vertex patches
 
-Additive Schwarz on overlapping corner patches of 2D staggered velocity fields (the two Vx and two Vy around each grid
-corner), robust where a grad-div term dominates the viscosity. It is passed to [`dr_update!`](@ref),
+Additive Schwarz on overlapping vertex patches of 2D staggered velocity fields (the two Vx and two Vy around each grid
+vertex), robust where a grad-div term dominates the viscosity. It is passed to [`dr_update!`](@ref),
 [`update_dr_parameters!`](@ref) and [`λmax_lanczos!`](@ref) (keyword `M`) in place of the Jacobi preconditioner (the
 diagonal from [`diagonal_preconditioner`](@ref)). See the user guide.
 
 ```@docs
-CornerPatches
+VertexPatches
 patch_preconditioner
 patch_preconditioner!
 patch_solve!
