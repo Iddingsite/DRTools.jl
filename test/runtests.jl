@@ -6,6 +6,7 @@ include("fd_prototypes.jl")          # residuals of the DR prototypes (GMD 2026)
     include("test_stencils.jl")      # 3-point and 5-point Laplacians, analytical eigenvalues
     include("test_fem_patch.jl")     # 2 × 2 Q1 and Q2 patches, assembled reference
     include("test_allocations.jl")   # in-place functions: no allocation, type-stable
+    include("test_fsai.jl")          # FSAI preconditioner: closed form, λmax of G A Gᵀ, DR solves, masks
     include("test_prototypes.jl")    # DR prototypes, GMD 2026 (1D Poisson, 2D Stokes)
     include("test_gpu_jlarrays.jl")  # GPU code paths (JLArrays), Float32 and Float64
     include("test_relaxation.jl")    # DR iteration parameters: λ-based damping, AR-DR (CPU, JLArrays)

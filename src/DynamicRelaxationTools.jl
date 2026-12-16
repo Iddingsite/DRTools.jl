@@ -15,6 +15,9 @@ included.
 - [`diagonal_preconditioner`](@ref): Jacobi preconditioner |diag(A)| by (cheaper) colour probing
 - [`λmax_gershgorin`](@ref): Gershgorin bound of λmax of D⁻¹A from probing
 - [`λmax_lanczos`](@ref): λmax of D⁻¹A by Lanczos iterations (matrix-free, symmetric operators)
+- [`fsai_preconditioner`](@ref): factorised sparse approximate inverse `M = GᵀG` (closed form on the same-field
+  pattern, from one colour probing), a drop-in for the Jacobi preconditioner in [`dr_update!`](@ref),
+  [`update_dr_parameters!`](@ref) and [`λmax_lanczos`](@ref)
 - [`DRParams`](@ref), [`update_dr_parameters!`](@ref): DR iteration parameters, λmin-based damping (Rayleigh quotient)
   or AR-DR (adaptive-restart momentum)
 - [`PHControl`](@ref), [`ph_penalty`](@ref): Powell-Hestenes outer loops, inexact (balanced) inner solves and penalty
@@ -26,8 +29,9 @@ included.
 - [`Extrapolation`](@ref), [`extrapolate!`](@ref): initial guesses in time loops, extrapolation of the previous
   solutions (the predictor of implicit ODE solvers)
 
-Each has an in-place form (`probe!`, `diagonal_preconditioner!`, `λmax_gershgorin!`, `λmax_lanczos!`) that works in a
-preallocated workspace ([`ProbeWorkspace`](@ref), [`LanczosWorkspace`](@ref)) and does not allocate on the CPU (on
+Each has an in-place form (`probe!`, `diagonal_preconditioner!`, `λmax_gershgorin!`, `λmax_lanczos!`,
+`fsai_preconditioner!`) that works in a
+preallocated workspace ([`ProbeWorkspace`](@ref), [`LanczosWorkspace`](@ref), [`FSAIPreconditioner`](@ref)) and does not allocate on the CPU (on
 GPUs: only the small device buffers of the reductions), for repeated calls inside a solver.
 """
 module DynamicRelaxationTools
@@ -41,6 +45,7 @@ include("tridiagonal.jl")
 include("probing.jl")
 include("lanczos.jl")
 include("relaxation.jl")
+include("fsai.jl")
 include("powell_hestenes.jl")
 include("nonlinear.jl")
 include("stopping.jl")
@@ -49,6 +54,7 @@ include("extrapolation.jl")
 export probe, diagonal_preconditioner, λmax_gershgorin, λmax_lanczos
 export ProbeWorkspace, LanczosWorkspace, probe!, diagonal_preconditioner!, λmax_gershgorin!, λmax_lanczos!
 export DRParams, set_λmax!, set_λmin!, invalidate!, reset_ardr!, update_dr_parameters!, dr_update!
+export FSAIPreconditioner, fsai_preconditioner!, fsai_preconditioner, fsai_mul!, reset_momentum!
 export dr_coefficients, ardr_coefficients, λmin_rayleigh, zeros_like
 export PHControl, ph_begin!, ph_check!, ph_penalty, ph_penalty!
 export Relaxation, relax!

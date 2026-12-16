@@ -58,8 +58,8 @@ function apply_B!(lw::LanczosWorkspace, v, residual!::F, R, x, args::Tuple, th, 
 end
 
 """
-    l = λmax_lanczos!(lw, residual!, R, x, args...; D=nothing, mask=nothing, k=kmax, v0=nothing, h=1, bound=:safe,
-                      base=:current, reorthogonalize=false, seed=1)
+    l = λmax_lanczos!(lw, residual!, R, x, args...; D=nothing, M=nothing, mask=nothing, k=kmax, v0=nothing, h=1,
+                      bound=:safe, base=:current, reorthogonalize=false, seed=1)
     l = λmax_lanczos(residual!, R, x, args...; k=20, kw...)
 
 Largest eigenvalue of `D⁻¹A` (`D` given: the diagonal of `A`, e.g. from [`diagonal_preconditioner`](@ref) or
@@ -69,6 +69,9 @@ residual evaluation per step. `s = ±1` makes `B` positive (`R = A x - b` or `R 
 `D = nothing`, of the first Rayleigh quotient. Assumes a symmetric `A` (or `D⁻¹A` similar to a symmetric matrix).
 
 - `mask`: as in [`probe`](@ref); the fixed entries are not perturbed.
+- `M`: an [`FSAIPreconditioner`](@ref) (built by [`fsai_preconditioner!`](@ref)) instead of `D`: λmax of `M A`, by
+  Lanczos on `B = s G A Gᵀ` (same spectrum), through the residual `G R(x₀ + Gᵀ y)` in the variables `y` (`x₀ = 0` or
+  the current `x`, see `base`). `u` is then in the variables `y` (pass it as `v0` to a later call with `M`).
 - `base = :current`: `A v = (R(x + h v) - R(x)) / h` (Jacobian at `x`); `:zero`: `A v = (R(h v) - R(0)) / h`, for
   an affine residual: no cancellation with a large `x` (recommended in Float32).
 - `v0`: start vector (e.g. the Ritz vector `u` of a previous call: warm restart); default a reproducible random
@@ -88,8 +91,12 @@ Returns `(; λmax, θ, θmin, bound_safe, bound_sharp, u, s, nsteps, nres)`: `θ
 (`lw.u`, structure of `x`, in the scaled variables: pass it as `v0`), `nsteps` the number of Lanczos steps done,
 `nres` the residual evaluations.
 """
-function λmax_lanczos!(lw::LanczosWorkspace, residual!::F, R, x, args::Vararg{Any,N}; D=nothing, mask=nothing, k=kmax(lw),
-                       v0=nothing, h=1, bound=:safe, base=:current, reorthogonalize=false, seed=1) where {F,N}
+function λmax_lanczos!(lw::LanczosWorkspace, residual!::F, R, x, args::Vararg{Any,N}; D=nothing, M=nothing, mask=nothing,
+                       k=kmax(lw), v0=nothing, h=1, bound=:safe, base=:current, reorthogonalize=false, seed=1) where {F,N}
+    if M !== nothing                                       # FSAI: Lanczos on G A Gᵀ (src/fsai.jl)
+        D === nothing || throw(ArgumentError("λmax_lanczos!: give either D (Jacobi) or M (FSAI)"))
+        return λmax_lanczos_fsai!(lw, M, residual!, R, x, args; mask, k, v0, h, bound, base, reorthogonalize, seed)
+    end
     bound in (:ritz, :safe, :sharp) || throw(ArgumentError("bound: :ritz, :safe or :sharp"))
     1 <= k <= kmax(lw) || throw(ArgumentError("k = $k: 1 ≤ k ≤ $(kmax(lw)) (LanczosWorkspace size)"))
     Rs, xs = comps(R), comps(x)

@@ -73,4 +73,30 @@ end
             @test l.θ ≈ 3.8866 rtol = 1e-3                        # exact λmax (dense, see runtests.jl)
         end
     end
+    @testset "FSAI preconditioner, $T" for T in (Float32, Float64)
+        rt = T == Float32 ? 1e-4 : 1e-10
+        ref, out = map((Array, JLArray)) do AT
+            R, u, args, m = setup_poisson2D(AT, T, n)
+            f  = fsai_preconditioner(residual_poisson2D!, R, u, args...; mask=m)
+            lw = LanczosWorkspace(R, u; k=20)
+            l  = λmax_lanczos!(lw, residual_poisson2D!, R, u, args...; M=f.M, mask=m, k=20, bound=:ritz)
+            p  = DRParams(T; s=f.s, nout=10); set_λmax!(p, l.λmax)
+            v, R0 = zeros_like(u), zeros_like(R)
+            for it in 1:40
+                residual_poisson2D!(R, u, args...)
+                update_dr_parameters!(p, R, R0, v, f.M, it; mask=m)
+                dr_update!(u, v, R, f.M, p; mask=m)
+            end
+            z = zeros_like(u); fsai_mul!(z, f.M, R)
+            (; g=Array(f.M.g[1]), gW=Array(f.M.gl[1][1]), gS=Array(f.M.gl[1][2]), u=Array(u), z=Array(z), λ=l.λmax,
+               λmin=p.λmin, s=f.s, nres=f.nres)
+        end
+        @test out.s == ref.s && out.nres == ref.nres
+        @test out.g ≈ ref.g rtol = rt
+        @test out.gW ≈ ref.gW rtol = rt
+        @test out.gS ≈ ref.gS rtol = rt
+        @test out.λ ≈ ref.λ rtol = 10rt
+        @test out.u ≈ ref.u rtol = 10rt
+        @test out.z ≈ ref.z rtol = 100rt
+    end
 end
