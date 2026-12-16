@@ -113,20 +113,22 @@ end
 @inline lowerterm(I::CartesianIndex{N}, k, gl, D, mask, s) where {N} =
     @inbounds haslower(I, k, mask, D) ? gl[k][I]^2 / (s * D[I - unitoffset(Val(N), k)]) : zero(eltype(D))
 
+@inline lowercoef(I::CartesianIndex{N}, k, gl, D, mask, gI) where {N} =
+    @inbounds haslower(I, k, mask, D) ? -gl[k][I] / D[I - unitoffset(Val(N), k)] * gI : zero(gI)
+
 "Closed form of row I of G, in place: gl holds the probed couplings on entry, the coefficients of G on exit."
 @inline function fsai_coef_at!(I::CartesianIndex{N}, g, gl, D, mask, s) where {N}
-    T = eltype(g)
+    # The closures below capture values only, no type (a captured type is a dynamic call in GPU kernels on Julia 1.10)
+    z = zero(eltype(g))
     @inbounds if isactive(I, mask, D)
         acc = s * D[I] - sum(ntuple(k -> lowerterm(I, k, gl, D, mask, s), Val(N)))
-        gI  = acc > 0 ? inv(sqrt(acc)) : T(NaN)
+        gI  = acc > 0 ? inv(sqrt(acc)) : z / z                  # NaN: non-positive pivot, detected on the host
         g[I] = gI
-        ntuple(Val(N)) do k
-            gl[k][I] = haslower(I, k, mask, D) ? -gl[k][I] / D[I - unitoffset(Val(N), k)] * gI : zero(T)
-            nothing
-        end
+        c = ntuple(k -> lowercoef(I, k, gl, D, mask, gI), Val(N))  # read the couplings before overwriting them
+        ntuple(k -> (gl[k][I] = c[k]; nothing), Val(N))
     else
-        g[I] = zero(T)
-        ntuple(k -> (gl[k][I] = zero(T); nothing), Val(N))
+        g[I] = z
+        ntuple(k -> (gl[k][I] = z; nothing), Val(N))
     end
     return nothing
 end
