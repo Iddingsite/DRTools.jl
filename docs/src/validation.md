@@ -171,7 +171,8 @@ evaluations, linear extrapolation / previous solution:
 ## Stopping criteria
 
 `test/test_stopping.jl` checks [`StoppingCriterion`](@ref), [`set_reference!`](@ref), [`reset_reference!`](@ref) and
-[`residual_error!`](@ref): the measures and their combination, tuples of fields with a scale per field, masks,
+[`residual_error!`](@ref), [`reset_window!`](@ref): the measures and their combination, the rate estimate on a
+geometric sequence (exact), tuples of fields with a scale per field, masks,
 references given as norms, argument checks and JLArrays. It also solves the 1D Poisson prototype (coefficient
 contrast 100, Dirichlet values 1 and 2, zero initial guess) by DR at several resolutions. Each measure is compared
 with the true error, against the direct solution. Tolerance 10⁻⁶ (`rtol` for `:rel`, `atol` for the others), DR iterations / relative error of the solution
@@ -194,6 +195,39 @@ at the stop:
   column. With `rtol = 10⁻¹², atol = 10⁻⁶`, it stops with the scaled absolute measure.
 - With the data multiplied by 10⁶, the plain RMS (`scale = 1`) is never met, while the scaled RMS and the estimate
   stop at the same iteration as before.
+
+The rate-based estimate `:rate` (window of 10 checks, 100 iterations) on the same problem, with λ-based damping and
+with AR-DR (restart test every 5 iterations), for the boundary-driven case and for a uniform source term with zero
+Dirichlet values. DR iterations / relative error of the solution at the stop, tolerance 10⁻⁶:
+
+| ncx | λ-damping, BC: `:rate` | `:est` | AR-DR, BC: `:rate` | λ-damping, source: `:rate` | `:est` | AR-DR, source: `:rate` |
+|---|---|---|---|---|---|---|
+| 100 | 2800 / 6.0e-7 | 2800 / 6.0e-7 | 1600 / 7.9e-7 | 3300 / 8.0e-7 | 2750 / 1.4e-7 | 2200 / 5.3e-7 |
+| 400 | 11100 / 5.5e-7 | 11200 / 7.3e-8 | 6300 / 5.0e-7 | 10900 / 6.7e-7 | 11000 / 4.3e-8 | 6300 / 4.4e-7 |
+| 1600 | 44000 / 9.7e-7 | 45820 / 7.6e-7 | 25500 / 8.1e-7 | 43400 / 1.1e-6 | 44020 / 1.1e-7 | 25100 / 1.5e-8 |
+
+- `:rate` stops within one window of the iteration where the true error crosses the tolerance, with both schemes;
+  `:est` is not available with AR-DR.
+- It is not a bound: 1.1e-6 for a tolerance of 10⁻⁶ in one case.
+
+Inside Powell-Hestenes loops, with plasticity: visco-elasto-viscoplastic shear bands of the GMD article
+(`2D/Mechanics2D_VEVP_ShearBands.jl` of AutoTuningGMD, AR-DR, balanced inner solves, tolerance 10⁻⁶ on the momentum
+residuals and the plastic multiplier), errors against a run converged to 10⁻⁸ (124 × 62 cells, 50 steps; 10⁻⁹
+for 62 × 31 cells, 25 steps):
+
+| criterion | 62 × 31: DR iterations | max. step error of `τII` | 124 × 62: DR iterations | max. step error of `τII` | final `Vx` |
+|---|---|---|---|---|---|
+| `(:rel, :abs)` | 12075 | 3.2e-5 | 40900 | 1.5e-4 (first step), then ≤ 1e-6 | 5.9e-7 |
+| `:rate` | 9980 | 1.0e-5 | 36312 | 2.8e-5 | 1.1e-4 |
+| `(:rel, :rate)` | 9054 | 3.2e-5 | 34205 | 1.5e-4 (first step), 2.9e-5 | 1.1e-4 |
+
+- With a window running across the pressure updates, `:rate` saves 10 to 25 % of the iterations but sometimes stops
+  early (errors up to 1e-4 for a tolerance of 10⁻⁶): the drops of the residual at the pressure updates and the
+  changes of the plastic state make the observed rate faster than that of the remaining error.
+- With the window restarted at each pressure update (`reset_window!`), the balanced inner solves are shorter than a
+  window, and once the residual reaches round-off `ρ ≥ 1`: `:rate` alone never stops the solve.
+- `:rate` is therefore meant for single linear or linearised solves (AR-DR without λmin), not for the outer
+  convergence of Powell-Hestenes loops, where `(:rel, :abs)` remains the test.
 
 ## FSAI preconditioner
 
@@ -221,12 +255,17 @@ diagonally (`cdiag ≈ 0.55–0.62`), so the closed form is approximate, and the
 | 144 × 4 × 144 | 3201, 6.64 s | 1401, 3.34 s | +15 % |
 | 216 × 4 × 216 | 3701, 11.9 s | 2901, 11.2 s | +20 % |
 
-In the 2D and 1D models of the AutoTuningGMD gallery (CPU), FSAI took 0.32–0.75 of the Jacobi iterations on the
-nonlinear 1D Poisson problem (the larger gain at higher resolution), the hydro-chemical 1D model, incompressible
-Stokes with multiple inclusions (512²) and around one inclusion (511²), and visco-elasto-viscoplastic shear bands.
-It took 1.2–2 times more on a compressible inclusion (tolerance 1e-9), a two-phase poro-viscous inclusion and a
-compressible layer, where the Powell-Hestenes pressure corrections (jumps at the interface) dominate: single solves
-showed FSAI 1.6 times slower than Jacobi for right-hand sides of this kind, and 0.6 times for the others.
+In the 1D and 2D models of the AutoTuningGMD gallery (CPU, one core, default resolutions), FSAI took 0.64–0.70 of
+the Jacobi iterations (0.65–0.94 of the time) on the hydro-chemical model, the visco-elasto-viscoplastic shear bands
+and incompressible Stokes with multiple inclusions, and 0.85 on the incompressible inclusion of Räss et al. (2022).
+The gain grows with resolution: 0.62 at 256² (multiple inclusions), 0.50 at 511² (single inclusion, 0.82 of the
+time), 0.32 on the nonlinear 1D Poisson problem at 3200 nodes (no gain at 800, where the iteration count is sensitive
+to the preconditioner updates every 20 iterations under AR-DR). It took 1.2–2 times more on a compressible inclusion
+(tolerance 1e-9), a two-phase poro-viscous inclusion and a compressible layer, where the Powell-Hestenes pressure
+corrections (jumps at the interface) dominate: single solves showed FSAI 1.6 times slower than Jacobi for
+right-hand sides of this kind, and 0.6 times for the others. With plasticity, the shear-band run converges to a
+slightly different solution than with Jacobi (maximum τII within 0.2 %), at any tolerance: the localised problem is
+not unique; Jacobi run through the FSAI code reproduces the Jacobi solution to 1e-13.
 
 ## GPU code paths
 

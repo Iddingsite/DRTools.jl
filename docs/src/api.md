@@ -82,6 +82,7 @@ lagrange_weights
 StoppingCriterion
 set_reference!
 reset_reference!
+reset_window!
 residual_error!
 ```
 

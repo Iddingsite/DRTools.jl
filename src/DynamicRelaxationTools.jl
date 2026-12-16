@@ -58,7 +58,7 @@ export FSAIPreconditioner, fsai_preconditioner!, fsai_preconditioner, fsai_mul!,
 export dr_coefficients, ardr_coefficients, λmin_rayleigh, zeros_like
 export PHControl, ph_begin!, ph_check!, ph_penalty, ph_penalty!
 export Relaxation, relax!
-export StoppingCriterion, set_reference!, reset_reference!, residual_error!
+export StoppingCriterion, set_reference!, reset_reference!, reset_window!, residual_error!
 export lagrange_weights, Extrapolation, extrapolate!, reset_extrapolation!, restore_previous!
 
 end

@@ -395,6 +395,18 @@ end
   `residual_error!(sc, R; x, P, λmin=dr.λmin)`. It is `Inf` (not used) while λmin is unknown (AR-DR, early
   iterations): combine it with `:rel` or `:abs`. It is meant for single (linearised) solves: inside a
   Powell-Hestenes loop, λmin belongs to the penalised operator and the estimate measures the inner solve only.
+- **Error estimate from the convergence rate, `:rate`.** Without λmin (AR-DR), the error is
+  estimated from the observed rate: over a window of `window` checks (default 10), `ρ = ‖R‖/‖R_old‖` and
+  `rate = rms(x - x_old) ρ/(1 - ρ)/rms(x)`, the sum of the remaining increments of a linearly converging iteration.
+  Pass the unknowns, `residual_error!(sc, R; x)` (a tuple of views for several fields). It is `Inf` during the
+  first window and while the residual does not decrease, so a solve does not stop before `window` checks. Restart
+  the window when the problem changes: at each time step ([`reset_reference!`](@ref) or [`reset_window!`](@ref)).
+  The window should span several AR-DR restarts (or oscillations of the residual), otherwise `ρ` is noisy. It is a
+  heuristic, not a bound: it assumes that the late iterations converge linearly. Combine it with a residual test,
+  `measures = (:rel, :rate)` or `(:abs, :rate)`: when the residual stagnates (round-off floor), `ρ ≥ 1` and `:rate`
+  alone never stops the solve. It is meant for single linear or linearised solves: across Powell-Hestenes updates
+  and changes of a plastic state, the observed rate is too fast and the solve can stop early (see
+  [Validation](validation.md)).
 - **Outer loops.** The references of the Powell-Hestenes loops are norms of residuals without the penalty term:
   pass them as numbers, `set_reference!(sc, (nRx, nRy, nRp))`. Fields that are not DR unknowns (the pressure
   residual) have no preconditioner: use `:rel`/`:abs` for them.
