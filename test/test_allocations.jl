@@ -96,3 +96,19 @@ alloc_fsai_mul(z, M, r)          = fsai_mul!(z, M, r)
     @inferred alloc_fsai_lz(lw, R, x, h, m, M)
     @inferred alloc_fsai_mul(v, M, R)
 end
+
+# Multilevel preconditioners: application, DR update, λmax of M A (the setup probes: see the probing functions)
+ml_apply(z, M, R)        = multilevel_apply!(z, M, R)
+ml_update(x, v, R, M, p) = dr_update!(x, v, R, M, p)
+ml_λmax(M)               = λmax_multilevel!(M)
+@testset "multilevel: no allocation, type stability ($kind)" for kind in (:bpx, :vcycle)
+    lv = [begin R, x, a = setup_stokes2D(n; comp=false)[1:3]; (; R, x, args=a) end for n in (32, 16, 8)]
+    M  = MultilevelPreconditioner(residual_stokes2D!, lv; layout=((:face, :cell), (:cell, :face)), kind)
+    R, x, args = setup_stokes2D(32; comp=false)[1:3]; residual_stokes2D!(R, x, args...)
+    z, v = zeros_like(x), zeros_like(x)
+    p = DRParams(; ardr=true, s=M.s[]); set_λmax!(p, ml_λmax(M).λmax)
+    @test allocs(ml_apply, z, M, R) <= ALLOC_LIMIT
+    @test allocs(ml_update, x, v, R, M, p) <= ALLOC_LIMIT
+    @test allocs(ml_λmax, M) <= ALLOC_LIMIT
+    @inferred ml_apply(z, M, R); @inferred ml_update(x, v, R, M, p); @inferred ml_λmax(M)
+end

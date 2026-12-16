@@ -173,6 +173,7 @@ l  = λmax_lanczos!(lw, residual!, R, x, args...; mask, D=pc.D, k=5, v0=l.u, bou
 | `λmax_gershgorin` | `max_i G_i / abs(A_ii)`, an upper bound of λmax(D⁻¹A) | as `probe` |
 | `λmax_lanczos` | Ritz value `θ` (lower bound), upper estimates `θ + abs(β_k)` and `θ + abs(β_k z_k)`, Ritz vector `u` | `k + 2` |
 | `fsai_preconditioner` | FSAI preconditioner `M = GᵀG` (same-field pattern, closed form), a drop-in for `P` in `dr_update!`, `update_dr_parameters!` and `λmax_lanczos!` (keyword `M`) | as `diagonal_preconditioner`, `period ≥ 2w + 1` |
+| `MultilevelPreconditioner` | BPX (Bramble-Pasciak-Xu) or V-cycle preconditioner from rediscretised levels (user-provided coarse problems), for `dr_update!` and AR-DR; λmax of `M A` by `λmax_multilevel!` | setup: probing per level; application: BPX ≈ 3, V-cycle ≈ 9 Jacobi iterations |
 | `update_dr_parameters!` | DR parameters α, β of a `DRParams`: λmin by Rayleigh quotient (damping), or AR-DR | 2 reductions per `nout` (AR-DR: 1 per `nrestart`) |
 | `extrapolate!` | the initial guess of a time step: extrapolation of the previous solutions | 0 (no reduction) |
 
@@ -197,6 +198,8 @@ The test suite (`test/`, own environment) compares every estimator with exact re
 - the 1D Poisson and 2D Stokes DR prototypes of
   [GMD 19, 5343 (2026)](https://gmd.copernicus.org/articles/19/5343/2026/), against the dense Jacobian and the
   hand-derived Gershgorin estimates;
+- the multilevel preconditioners (BPX, V-cycle): exact adjoint transfers, symmetry, DR iterations independent of the
+  resolution on the 1D Poisson and 2D Stokes prototypes;
 - the FSAI preconditioner, against the dense FSAI and in DR solves (30–45 % fewer iterations than Jacobi on the
   prototypes);
 - the GPU code paths, with [JLArrays](https://github.com/JuliaGPU/GPUArrays.jl) in Float32 and Float64;
