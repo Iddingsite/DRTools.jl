@@ -114,6 +114,30 @@ function cpu_loop_threaded!(f::F, A, args::Vararg{Any,N}) where {F,N}   # the cl
     return nothing
 end
 
+"""
+    cpu_kloop(f, ks, n, args...)
+
+`f(ks, args...)`: a hand-written CPU loop (the star patches) over the outer index range `ks`, split into one contiguous
+block of `ks` per thread under the same conditions as [`launch!`](@ref) (several threads, `cpu_threads!()`, `n` ≥
+CPU_THREAD_MIN entries of work), one call with all of `ks` otherwise: the serial path is the loop itself. `f` must
+write only entries of its own k.
+"""
+function cpu_kloop(f::F, ks, n::Integer, args::Vararg{Any,N}) where {F,N}
+    if !CPU_THREADS[] || Threads.nthreads() == 1 || n < CPU_THREAD_MIN || length(ks) < 2
+        f(ks, args...)
+    else
+        Base.inferencebarrier(cpu_kloop_threaded)(f, ks, args...)   # as cpu_loop!: callers stay inferable
+    end
+    return nothing
+end
+function cpu_kloop_threaded(f::F, ks, args::Vararg{Any,N}) where {F,N}
+    nk = length(ks); nb = min(Threads.nthreads(), nk)
+    Threads.@threads for b in 1:nb
+        f(ks[div((b - 1) * nk, nb)+1:div(b * nk, nb)], args...)
+    end
+    return nothing
+end
+
 apply_mask!(v::Tuple, m::Tuple) = tforeach(v, m) do vc, mc
     mc === nothing || launch!(mask_at!, vc, mc)
 end

@@ -279,9 +279,13 @@ function star_solve_cpu!(M::VertexStar3D, rs, ms)
         launch!(star_solve_at!, bslot(Y, 1), Y, B, rs, ms, sh)
         return nothing
     end
-    os = star_offsets(sh)
     nv = size(bslot(B, 1))
-    @inbounds for k in 1:nv[3], j in 1:nv[2]
+    cpu_kloop(star_solve_slab!, 1:nv[3], prod(nv), Y, B, rs, ms, sh, nv)   # threaded over k
+    return nothing
+end
+function star_solve_slab!(ks, Y, B, rs, ms, sh, nv)
+    os = star_offsets(sh)                                  # local (not an argument): kept out of memory in the loop
+    @inbounds for k in ks, j in 1:nv[2]
         @simd for i in 1:nv[1]
             V = (i, j, k)
             r = SVector(ntuple(m -> star_clamped_val(rs, ms, m, V, os[m]), Val(NSTAR)))
@@ -290,18 +294,20 @@ function star_solve_cpu!(M::VertexStar3D, rs, ms)
     end
     return nothing
 end
-function star_gather_cpu!(z, Y, vF, m, sh)
+star_gather_cpu!(z, Y, vF, m, sh) = cpu_kloop(star_gather_slab!, axes(z, 3), length(z), z, Y, vF, m, sh)
+function star_gather_slab!(ks, z, Y, vF, m, sh)
     T = eltype(z)
-    @inbounds for k in axes(z, 3), j in axes(z, 2)
+    @inbounds for k in ks, j in axes(z, 2)
         @simd for i in axes(z, 1)
             z[i, j, k] = ifelse(keep3(m, (i, j, k)), star_gather(Y, vF, (i, j, k), sh), zero(T))
         end
     end
     return nothing
 end
-function star_dr_cpu!(du, u, Y, vF, m, sh, α, β, s)
+star_dr_cpu!(du, u, Y, vF, m, sh, α, β, s) = cpu_kloop(star_dr_slab!, axes(du, 3), length(du), du, u, Y, vF, m, sh, α, β, s)
+function star_dr_slab!(ks, du, u, Y, vF, m, sh, α, β, s)
     T = eltype(du)
-    @inbounds for k in axes(du, 3), j in axes(du, 2)
+    @inbounds for k in ks, j in axes(du, 2)
         @simd for i in axes(du, 1)
             v = ifelse(keep3(m, (i, j, k)), β * du[i, j, k] - s * star_gather(Y, vF, (i, j, k), sh), zero(T))
             du[i, j, k] = v

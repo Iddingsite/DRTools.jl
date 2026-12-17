@@ -252,3 +252,19 @@ star_blocks(M) = ntuple(s -> Array(DynamicRelaxationTools.bslot(M.B, s)), 78)
         @test (@inferred ray(Rr, R0, d, M)) isa Float64
     end
 end
+
+@testset "star patches: threaded CPU loops = serial loops ($center)" for center in (:edge, :vertex)
+    # 28 × 24 × 26 cells: every field above CPU_THREAD_MIN, so the loops are threaded with several Julia threads
+    R, x, args, _ = setup_stokes3D(28, 24, 26; ηi=1e-3, γfact=30.0)
+    @test minimum(length, x) >= DynamicRelaxationTools.CPU_THREAD_MIN
+    M = patch_preconditioner(residual_stokes3D!, R, x, args...; base=:zero, center).M
+    r = map(c -> randn(size(c)), R); p = DRParams(; s=M.s[]); set_λmax!(p, 8.0)
+    out = map((true, false)) do on
+        old = cpu_threads!(on)
+        z = zeros_like(r); patch_solve!(z, M, r)
+        d = map(c -> fill!(similar(c), 0.5), r); u = map(copy, x); dr_update!(u, d, r, M, p)
+        cpu_threads!(old)
+        (z, d, u)
+    end
+    @test all(map((a, b) -> all(map(==, a, b)), out[1], out[2]))
+end

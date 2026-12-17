@@ -188,9 +188,13 @@ function edge_solve_family_cpu!(Y, B, ra, rb, ma, mb, vP::Val{P}, vQ::Val{Q}, sh
         end
         return nothing
     end
+    cpu_kloop(edge_solve_slab!, 1:ne[3], prod(ne), Y, B, ra, rb, ma, mb, vP, vQ, sh, ne)   # threaded over k
+    return nothing
+end
+function edge_solve_slab!(ks, Y, B, ra, rb, ma, mb, ::Val{P}, ::Val{Q}, sh, ne) where {P,Q}
     o1 = eshift(eshift((0, 0, 0), P, -sh[P]), Q, -1); o2 = eshift((0, 0, 0), P, -sh[P])
     o3 = eshift(eshift((0, 0, 0), P, -1), Q, -sh[Q]); o4 = eshift((0, 0, 0), Q, -sh[Q])
-    @inbounds for k in 1:ne[3], j in 1:ne[2]
+    @inbounds for k in ks, j in 1:ne[2]
         @simd for i in 1:ne[1]
             E = (i, j, k)
             r = SVector(mval3(ra, ma, clamp3(E .+ o1, ra)), mval3(ra, ma, clamp3(E .+ o2, ra)),
@@ -227,9 +231,10 @@ end
 end
 @inline keep3(::Nothing, J) = true
 @inline keep3(m, J) = @inbounds !iszero(m[J...])
-function edge_gather_cpu!(z, Y, vF, m, sh)
+edge_gather_cpu!(z, Y, vF, m, sh) = cpu_kloop(edge_gather_slab!, axes(z, 3), length(z), z, Y, vF, m, sh)
+function edge_gather_slab!(ks, z, Y, vF, m, sh)
     T = eltype(z)
-    @inbounds for k in axes(z, 3), j in axes(z, 2)
+    @inbounds for k in ks, j in axes(z, 2)
         @simd for i in axes(z, 1)
             J = (i, j, k)
             z[i, j, k] = ifelse(keep3(m, J), edge_gather(Y, vF, J, sh), zero(T))
@@ -237,9 +242,10 @@ function edge_gather_cpu!(z, Y, vF, m, sh)
     end
     return nothing
 end
-function edge_dr_cpu!(du, u, Y, vF, m, sh, α, β, s)
+edge_dr_cpu!(du, u, Y, vF, m, sh, α, β, s) = cpu_kloop(edge_dr_slab!, axes(du, 3), length(du), du, u, Y, vF, m, sh, α, β, s)
+function edge_dr_slab!(ks, du, u, Y, vF, m, sh, α, β, s)
     T = eltype(du)
-    @inbounds for k in axes(du, 3), j in axes(du, 2)
+    @inbounds for k in ks, j in axes(du, 2)
         @simd for i in axes(du, 1)
             J = (i, j, k)
             v = ifelse(keep3(m, J), β * du[i, j, k] - s * edge_gather(Y, vF, J, sh), zero(T))
