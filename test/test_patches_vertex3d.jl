@@ -163,8 +163,11 @@ star_blocks(M) = ntuple(s -> Array(DynamicRelaxationTools.bslot(M.B, s)), 78)
             λs = collect(range(T(0.2), T(2), length=N)); λs[1:3] .= (T(1e-12), T(1e-9), T(0))   # rank-deficient SPD
             A = Q * Diagonal(λs) * Q'; w = 1 ./ sqrt.(diag(A)); A = T.(Symmetric(w .* A .* w'))
             Ai = D.spd_inverse_n(D.SMatrix{N,N,T}(A), τ)
-            mx = maximum(abs, Ai)                                  # was 1e218 (Float64) / Inf (Float32) before decoupling
-            @test all(isfinite, Ai) && mx <= 1e2 / τ && Ai == Ai'
+            # finite and of the order of 1/τ: was 1e218 (Float64) / Inf (Float32) before decoupling. The bound is
+            # loose on purpose: the amplification of a clamped direction depends on the basis Q, which depends on the
+            # platform's LAPACK (about 15/τ on macOS arm64, above 100/τ on Linux x86-64)
+            mx = maximum(abs, Ai)
+            @test all(isfinite, Ai) && mx <= 1e6 / τ && Ai == Ai'
             @test eigmin(Symmetric(Float64.(Matrix(Ai)))) >= -10 * N * eps(T) * mx   # positive up to rounding
             @test Ai == ldlt_inverse_reference(A, τ)              # the unrolled code is the plain-loop algorithm
             λs[1] = T(-0.3)                                       # indefinite: NaN (flagged by the caller)
