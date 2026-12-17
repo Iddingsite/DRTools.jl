@@ -38,7 +38,7 @@ This works for several fields, `x = (view(Vx, 2:nx, 2:ny+1), view(Vy, 2:nx+1, 2:
 
 Entries of `x` that are not unknowns, such as Dirichlet nodes stored in the arrays, are excluded with `mask`. It has
 the structure of `x`, with nonzero entries for unknowns and zero entries for fixed ones. Fixed entries are never
-perturbed, and their rows are ignored. The preconditioner is set to 1 there, so `R ./ P` is safe.
+perturbed, and their rows are ignored. The Jacobi preconditioner `pc.P` is set to 1 there, so `R ./ pc.P` is safe.
 
 ## Colouring period
 
@@ -122,7 +122,7 @@ l  = λmax_lanczos!(lw, residual!, R, x, args...; mask, D=pc.D, k=20)        # c
 Δτ = 2 / sqrt(l.λmax)
 for iter in 1:itmax
     residual!(R, x, args...)
-    @. ∂x∂τ = β * ∂x∂τ - R / (pc.s * pc.P)        # R = s(A x - b): -s R/P is the preconditioned descent direction
+    @. ∂x∂τ = β * ∂x∂τ - R / (pc.s * pc.P)        # R = s(A x - b): -s R ./ pc.P is the preconditioned descent direction
     @. x   += α * ∂x∂τ
     if iter % nout == 0                            # refresh λmax: warm restart from the last Ritz vector
         l  = λmax_lanczos!(lw, residual!, R, x, args...; mask, D=pc.D, k=5, v0=l.u, bound=:sharp)
@@ -131,7 +131,7 @@ for iter in 1:itmax
 end
 ```
 
-For residuals written as `R = b - A x` (`s = -1`), the update is the familiar `∂x∂τ = β ∂x∂τ + R/P`.
+For residuals written as `R = b - A x` (`s = -1`), the update is the familiar `∂x∂τ = β ∂x∂τ + R ./ pc.P`.
 
 ## Iteration parameters: λmin-based damping and AR-DR
 
@@ -146,7 +146,7 @@ R0 = zeros_like(R)                                               # snapshot of t
 for iter in 1:itmax
     residual!(R, x, args...)
     update_dr_parameters!(p, R, R0, ∂x∂τ, pc.P, iter; mask)    # after the residual, before the update
-    dr_update!(x, ∂x∂τ, R, pc.P, p; mask)                       # ∂x∂τ = β ∂x∂τ - s R/P, x += α ∂x∂τ
+    dr_update!(x, ∂x∂τ, R, pc.P, p; mask)                       # ∂x∂τ = β ∂x∂τ - s R ./ pc.P, x += α ∂x∂τ
 end
 ```
 
@@ -277,7 +277,7 @@ was best.
 unknown: itself and its lower neighbour in each direction (W; W, S; W, S, B in 1D, 2D, 3D). The coefficients have a
 closed form from the diagonal and these couplings, which one colour probing gives (the cost of
 [`diagonal_preconditioner!`](@ref) with `period = 3`). Applying `M` takes two stencil kernels per field, matrix-free,
-on any backend. It replaces `P` in the DR loop:
+on any backend. It replaces the Jacobi preconditioner `pc.P` in the DR loop:
 
 ```julia
 M  = FSAIPreconditioner(R, x)                              # once
@@ -351,6 +351,61 @@ end
   Powell-Hestenes penalty relative to the viscosity it grows like √(γ/η). On coarse levels too small for the
   coefficient structure (thin layers), the V-cycle can lose its advantage.
 
+## Vertex patches
+
+On a 2D staggered grid, [`patch_preconditioner!`](@ref) solves exactly, for each grid vertex, the 4×4 block of the two
+Vx and two Vy around it, and adds the corrections of the overlapping patches (additive Schwarz):
+
+    M⁻¹ r = Σ_vertices Pᵀ (P A Pᵀ)⁻¹ P r
+
+`P r` picks the vertex's four residuals, `P A Pᵀ` is the block of the Jacobian coupling them, and `Pᵀ` puts the four
+solved values back; each velocity belongs to two vertices and receives both corrections. Jacobi is the same formula
+with patches of one unknown. The blocks are probed from the residual and inverted once per refresh; the application is
+fused with the DR update:
+
+```julia
+M  = VertexPatches(R, x)                                   # once; x = (Vx, Vy)
+l  = patch_preconditioner!(M, residual!, R, x, args...; mask)
+lw = LanczosWorkspace(R, x; k=20)
+dr = DRParams(; s=l.s, ardr=true)                          # or λ-based damping
+set_λmax!(dr, λmax_lanczos!(lw, residual!, R, x, args...; mask, M, k=20).λmax)
+for iter in 1:itmax
+    residual!(R, x, args...)
+    update_dr_parameters!(dr, R, R0, ∂x∂τ, M, iter; mask)
+    dr_update!(x, ∂x∂τ, R, M, dr; mask)                    # ∂x∂τ = β ∂x∂τ - s M⁻¹R, x += α ∂x∂τ
+end
+```
+
+- **Why.** A grad-div term `γ ∇(∇·v)` (a Powell-Hestenes or penalty term, the bulk viscosity `K Δt` of a compressible
+  material, compaction in two-phase flow) does not resist divergence-free velocity fields; only the viscosity `η` does.
+  Where `γ ≫ η` (weak inclusions, a floor on `γ`), these fields are near-null modes of the momentum operator. Jacobi
+  (one unknown) and preconditioners acting on one field at a time cannot represent a local divergence-free field, so
+  they leave these modes unconverged, and residual-based stopping tests do not notice: tightening the tolerance does
+  not reduce the error inside the inclusions. The smallest divergence-free field of a staggered grid is the circulation
+  of the four velocities around a vertex, which each patch contains, so vertex patches converge these modes.
+- **Layout.** `x = (Vx, Vy)`, one-based: `Vx` of size `(ncx ± 1) × ncy`, `Vy` of size `ncx × (ncy ± 1)` (interior
+  nodes only, or all nodes with the boundary ones fixed by the mask). Members of a vertex outside the arrays or fixed
+  by the mask are identity rows of its block.
+- **Requirements.** A symmetric positive definite operator and stencils of half-width 1 (each field on itself and on
+  the other). The probing uses colours of period 2 along each field's own direction and 3 across (6 per field, 12
+  residual evaluations plus 2 in 2D). A non-positive diagonal entry is an `ArgumentError`.
+- **Precision.** Each block is inverted after scaling to a unit diagonal, by a Cholesky factorisation whose pivots are
+  clamped at `16 eps`: exact when the block is resolved at the working precision, and positive definite always. In
+  Float32 the divergence-free direction of a block in a very weak inclusion (relative eigenvalue `η/γ`, e.g. 1e-11) is
+  below the precision; its amplification is then bounded, and that mode converges only as far as Float32 resolves it.
+- **λmax and λmin.** λmax of `M⁻¹A` is about 4 (each unknown in two patches), as for Jacobi; estimate it with
+  [`λmax_lanczos!`](@ref) and the keyword `M` (Lanczos on `A M⁻¹` in the `M⁻¹` inner product). Its Ritz vector `u` is in
+  the space of the residuals; pass it as `v0` for warm restarts. λmin (λ-based damping) comes from a Rayleigh quotient
+  that needs one application of `M⁻¹` every `nout` iterations. AR-DR needs neither.
+- **Cost.** About twice the Jacobi update, so 1.15–1.2 times the time of a Jacobi iteration once the residual is
+  counted (GPU: one kernel per field, each unknown solving its rows of its two vertices; CPU: each vertex solved once,
+  then gathered, in vectorised loops). The refresh (probing and factorisation) costs about 18 residual evaluations.
+- **When it helps.** Wherever the grad-div term dominates somewhere: weak inclusions, large penalties, nearly
+  incompressible or low-porosity materials. In the visco-elasto-plastic shear bands (one and ten weak inclusions), it
+  took 27–43 % fewer iterations than Jacobi and was 1.15–1.9 times faster (see Validation). Where `γ ≲ η` everywhere it
+  behaves like a slightly better Jacobi.
+
+## Initial guesses in time loops
 
 A time loop solves one problem per step, and the plain solver starts each solve from the previous step's solution.
 Extrapolating the last two or three solutions, as the predictor of implicit ODE solvers, gives a better start

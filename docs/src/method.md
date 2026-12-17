@@ -1,6 +1,7 @@
 # Method
 
-In this section, `A` is the Jacobian of the residual, `D = diag(A)` and `P = |D|` is the Jacobi preconditioner. A DR
+In this section, `A` is the Jacobian of the residual, `D = diag(A)` and `P = |D|` is the Jacobi preconditioner (`pc.P` in
+the code; `P` never denotes a pressure here). A DR
 scheme iterates on the preconditioned system. Its stability limit is `Δτ < 2/√λmax(P⁻¹A)`, and its optimal damping
 depends on `λmin(P⁻¹A)`. `P⁻¹A` is similar to the symmetric `P^{-1/2} A P^{-1/2}` when `A` is symmetric, so its
 eigenvalues are real. `D⁻¹A` is the same operator for `R = A x - b` and `R = b - A x`.
@@ -117,6 +118,50 @@ symmetric positive definite for any SPD level diagonals, and the symmetric V-cyc
 symmetric positive definite since `R ∝ Pᵀ` and the smoother is symmetric. λmax of `M A` comes from Lanczos in the
 A-inner product, in which `M A` is self-adjoint: one application of A and one of M per step, and no `M⁻¹`.
 
+## Vertex patches
+
+For a momentum operator with a grad-div term, `A v = -∇·(2η ε̇'(v)) - ∇(γ ∇·v)`, the divergence-free fields are
+near-null modes where `γ ≫ η`: their Rayleigh quotient scales with `η`, the others with `γ`. A preconditioner is robust
+in `γ/η` only if its local blocks contain the local divergence-free fields (Schöberl, 1999; Farrell et al., 2019).
+Point and single-field line relaxations do not; on a staggered grid the smallest divergence-free field is the
+circulation of the two Vx and two Vy around a grid vertex (the discrete curl of a vertex stream function), and the
+vertex patches are additive Schwarz on these sets:
+
+    M⁻¹ = Σ_c P_cᵀ (P_c A P_cᵀ)⁻¹ P_c,
+
+`P_c` the restriction to the four velocities of vertex `c`. The patches overlap (each velocity in two of them), so
+λmax(M⁻¹A) ≈ 4. MAC velocities are the degrees of freedom of the lowest-order Raviart–Thomas element on rectangles,
+and these sets are the stars of the grid vertices: this is the vertex-star (Arnold–Falk–Winther) relaxation used as a
+smoother in multigrid for grad-div and augmented-Lagrangian problems (Arnold et al., 2000), applied here as the
+preconditioner of a DR scheme (additive Schwarz, Xu, 1992).
+
+**Probing.** The blocks need, for each velocity, its diagonal, its coupling to the same field's neighbour across the
+vertex (Vx above and below, Vy left and right) and its couplings to the four velocities of the other field around it.
+With stencils of half-width 1, colours of period 2 along a field's own direction and 3 across identify each of these
+entries: two Vx two cells apart along x are never in one patch, and a Vy row couples to two consecutive Vx columns
+only. For each colour the kernel runs on the two strided sets of vertices that hold a perturbed member. Off-diagonal
+entries are the mean of `A_kl` and `A_lk`.
+
+**Factorisation.** Each block, scaled to a unit diagonal, is factored as `L D Lᵀ` with the pivots clamped below at
+`τ = 16 eps` (a modified Cholesky factorisation), and inverted as `L⁻ᵀ D'⁻¹ L⁻¹`: the exact inverse when every pivot is
+at least `τ`, positive definite always. The relative eigenvalue of a block's divergence-free direction is about `η/γ`;
+below the precision, rounding alone would make the block indefinite, and the clamp bounds its amplification instead.
+
+**Application.** `z = M⁻¹ r` at a velocity is the sum of its rows of the inverse blocks of its two vertices, applied to
+the vertices' residuals: one kernel per field on GPUs, no write conflicts. On the CPU, each vertex is solved once and
+the values are gathered.
+
+**Spectrum.** λmax: Lanczos on `K = A M⁻¹`, which has the spectrum of `M⁻¹A` and is self-adjoint in the `M⁻¹` inner
+product. With `q_j` orthonormal in that inner product and `z_j = M⁻¹ q_j`, `α_j = z_jᵀ A z_j` (one residual
+evaluation), `w = A z_j - α_j q_j - β_{j-1} q_{j-1}` and `β_j = (wᵀ M⁻¹ w)^½`: the norms involve no finite
+difference. `A z_j` is evaluated with a perturbation scaled to unit maximum, so that a large forcing in `R(x₀)` does not
+cancel it in Float32. λmin (λ-based damping): the Rayleigh quotient of `M⁻¹A` in the `A` inner product,
+
+    λmin ≈ (R - R0)ᵀ M⁻¹ (R - R0) / (α |∂u∂τᵀ(R - R0)|),
+
+one application of `M⁻¹`.
+
+## Initial guesses from past solutions
 
 In a time loop, the solution of step `k` is close to those of the previous steps. As in the predictor of implicit
 ODE solvers (BDF; Hairer and Wanner, 1996), the polynomial through the last `p` solutions,
@@ -184,6 +229,12 @@ restarts); as `ρ → 1` (fine grids), `1/(1 - ρ)` amplifies the noise of `ρ`.
 
 - L. Yu. Kolotilina, A. Yu. Yeremin (1993), Factorized sparse approximate inverse preconditionings I. Theory,
   *SIAM J. Matrix Anal. Appl.* 14, 45–58.
+- J. Schöberl (1999), Multigrid methods for a parameter dependent problem in primal variables, *Numer. Math.* 84,
+  97–119.
+- D. N. Arnold, R. S. Falk, R. Winther (2000), Multigrid in H(div) and H(curl), *Numer. Math.* 85, 197–217.
+- J. Xu (1992), Iterative methods by space decomposition and subspace correction, *SIAM Review* 34, 581–613.
+- P. E. Farrell, L. Mitchell, F. Wechsung (2019), An augmented Lagrangian preconditioner for the 3D stationary
+  incompressible Navier–Stokes equations at high Reynolds number, *SIAM J. Sci. Comput.* 41, A3073–A3096.
 - Y. Zhou, R.-C. Li (2011), Bounding the spectrum of large Hermitian matrices, *Linear Algebra Appl.* 435, 480–493.
 - T. F. Coleman, J. J. Moré (1983), Estimation of sparse Jacobian matrices and graph coloring problems,
   *SIAM J. Numer. Anal.* 20, 187–209.

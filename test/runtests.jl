@@ -10,6 +10,7 @@ include("fd_prototypes.jl")          # residuals of the DR prototypes (GMD 2026)
     include("test_multilevel.jl")    # multilevel preconditioners (BPX, V-cycle): transfers, SPD, scaling, masks
     include("test_prototypes.jl")    # DR prototypes, GMD 2026 (1D Poisson, 2D Stokes)
     include("test_gpu_jlarrays.jl")  # GPU code paths (JLArrays), Float32 and Float64
+    include("test_patches.jl")       # vertex patches: dense block solves, λmax of M⁻¹A, DR solves, weak inclusion
     include("test_relaxation.jl")    # DR iteration parameters: λ-based damping, AR-DR (CPU, JLArrays)
     include("test_powell_hestenes.jl")  # Powell-Hestenes: inexact inner solves, penalty parameter
     include("test_nonlinear.jl")     # relaxation of nonlinear quantities

@@ -283,6 +283,46 @@ BPX needs 340–520 DR iterations from 128² to 2048² (Jacobi: 2100 to 6700 up 
 1024² on one CPU core; with 10 inclusions of viscosity contrast 10⁶ it needs 6000–12000, flat from 256² on.
 No allocation and type stability of the applications, the DR update and the λmax estimate (`test_allocations.jl`).
 
+## Vertex patches
+
+`test/test_patches.jl`:
+
+- The solve and the DR update equal a dense additive Schwarz built from the dense Jacobian (2D Stokes prototype), to
+  round-off, for both layouts (interior nodes; all nodes with the boundary fixed by a mask) and with masks.
+- `λmax_lanczos!(…; M)` matches the largest eigenvalue of `M⁻¹A`; a warm restart from its Ritz vector (k = 5,
+  `bound = :sharp`) does not underestimate it. The λmin Rayleigh quotient of an eigenvector returns its eigenvalue.
+- A weak inclusion (η = 1e-6, γ/η ≈ 1e7), against a direct solve: vertex patches converge everywhere (error below
+  1e-6 inside the inclusion at a residual of 1e-10), Jacobi does not converge inside the inclusion (at least 100 times
+  worse), and patches take fewer iterations. λ-based damping converges too.
+- The JLArrays code paths against the CPU in Float32 and Float64 (blocks, solve, DR update, λmax), no allocation and
+  type stability.
+
+On the visco-elasto-plastic shear-band operator (frozen plastic state, 62 × 31, before and with 502 plastic cells),
+the probed patch preconditioner equals the one from the dense Jacobian to 5e-6. On one visco-elastic step
+(248 × 124, ten inclusions, η = 1e-6 inside the weak ones), against a direct solve, the velocity error inside the weak
+inclusions, relative to the solution norm:
+
+| | residual 1e-6 | residual 1e-8 |
+|---|---|---|
+| Jacobi | 6.0e-3 | 6.0e-3 |
+| vertex patches | 2.9e-4 | 7.3e-6 |
+
+Shear bands, 50 steps, AR-DR (restart test every 5 iterations), λmax by Lanczos, ϵ = 1e-5; DR iterations, Jacobi →
+vertex patches (the first run of each series includes compilation and is left out of the speed-ups):
+
+| | cells | one inclusion | one inclusion, linear extrapolation | ten inclusions | ten inclusions, linear extrapolation |
+|---|---|---|---|---|---|
+| Metal, Float32 | 496 × 248 | 29 860 → 20 460 | 19 480 → 13 720 (1.36×) | 37 060 → 22 720 (1.45×) | 34 060 → 23 580 (1.37×) |
+| Metal, Float32 | 992 × 496 | 39 820 → 28 360 | 46 880 → 26 740 (1.94×) | 51 820 → 37 920 (1.22×) | 65 320 → 46 760 (1.28×) |
+| CPU, Float64 | 496 × 248 | 25 460 → 17 900 | 15 780 → 11 240 (1.19×) | 27 620 → 19 900 (1.16×) | 27 360 → 19 680 (1.15×) |
+
+The Jacobi times varied by up to 25 % between repeated runs on the same machine, so the speed-ups are indicative; the
+iteration counts are reproducible. In Float32 at the finer grid, linear extrapolation costs iterations with ten
+inclusions for both preconditioners; in Float64 it does not. The band
+patterns of the two solvers agree; inside the weak inclusions they differ, where at ϵ = 1e-5 neither has converged the
+divergence-free modes and Jacobi stays near its initial guess.
+
+## GPU code paths
 
 `test/test_gpu_jlarrays.jl` runs the GPU code paths with [JLArrays](https://github.com/JuliaGPU/GPUArrays.jl), the
 reference GPU array type that runs on the CPU, with scalar indexing forbidden. It runs in Float32 and Float64, with a
