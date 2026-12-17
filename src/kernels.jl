@@ -1,6 +1,6 @@
 # Pointwise operations. Each is an `@inline` function of the Cartesian index I, run by one generic KernelAbstractions
-# kernel on GPUs, and by a plain loop on the CPU (a KernelAbstractions launch on the CPU spawns tasks and allocates;
-# these operations are memory-bound and cheap next to a residual evaluation). Masks: `nothing` (every entry is an
+# kernel on GPUs, and by a loop on the CPU, threaded over the last dimension when Julia runs with several threads (a
+# KernelAbstractions launch on the CPU allocates). Masks: `nothing` (every entry is an
 # unknown) or an array, nonzero = unknown. Element types come from the arrays: no Float64 constant appears, so
 # Float32 runs on devices without Float64 (Metal).
 
@@ -70,7 +70,44 @@ function launch!(f::F, A, args::Vararg{Any,N}) where {F,N}       # Vararg{Any,N}
     if isgpu(A)
         pointwise_kernel!(KA.get_backend(A))(f, A, args; ndrange=size(A))
     else
+        cpu_loop!(f, A, args...)
+    end
+    return nothing
+end
+
+# CPU: threaded over the last dimension (one contiguous block per thread) for arrays of at least CPU_THREAD_MIN entries;
+# the operations are pointwise (each I writes A[I] only), so the order does not matter. The serial loop does not
+# allocate; a threaded launch allocates its tasks (≈ 1.6 kB with 4 threads), negligible next to the work.
+const CPU_THREAD_MIN = 1 << 14
+const CPU_THREADS = Ref(true)
+
+"""
+    cpu_threads!(on::Bool) -> previous setting
+
+Switch the threading of the CPU loops of the package on (default) or off, for all subsequent calls. Off: serial loops
+whatever the number of Julia threads, e.g. when the caller already uses the cores (one MPI rank per core, a threaded
+loop over subdomains). Threading needs Julia started with several threads (`julia -t 8`) and applies to arrays of at
+least 16 384 entries. Returns the previous setting; `cpu_threads!()` returns the current one without changing it.
+"""
+cpu_threads!(on::Bool) = (old = CPU_THREADS[]; CPU_THREADS[] = on; old)
+cpu_threads!() = CPU_THREADS[]
+
+function cpu_loop!(f::F, A, args::Vararg{Any,N}) where {F,N}
+    if !CPU_THREADS[] || Threads.nthreads() == 1 || length(A) < CPU_THREAD_MIN || ndims(A) == 0
         for I in CartesianIndices(A)
+            f(I, A, args...)
+        end
+    else
+        # behind an inference barrier: the callers (closures over tuples of fields) stay inferable and allocation-free;
+        # one dynamic dispatch per threaded launch, on large arrays only
+        Base.inferencebarrier(cpu_loop_threaded!)(f, A, args...)
+    end
+    return nothing
+end
+function cpu_loop_threaded!(f::F, A, args::Vararg{Any,N}) where {F,N}   # the closure stays out of cpu_loop!
+    ax = axes(A)
+    Threads.@threads for k in last(ax)                               # (:dynamic: may be nested in a threaded loop)
+        for I in CartesianIndices((Base.front(ax)..., k:k))
             f(I, A, args...)
         end
     end

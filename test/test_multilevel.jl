@@ -104,3 +104,25 @@ ml_stokes(n) = (s = setup_stokes2D(n; comp=false); s[3][1] .= [sin(3i / n) * cos
         @test_throws ArgumentError update_dr_parameters!(DRParams(; nout=1, s=M.s[]), R, zeros_like(R), v, M, 1)
     end
 end
+
+@testset "threaded CPU loops (launch!) = serial loops" begin
+    # arrays above CPU_THREAD_MIN: threaded when Julia runs with several threads, serial otherwise (same results)
+    n = (40, 36, 24); @test prod(n) >= MLT.CPU_THREAD_MIN
+    u, d, z = randn(n...), randn(n...), randn(n...); m = Float64.(rand(n...) .> 0.2)
+    u1, d1 = copy(u), copy(d); u2, d2 = copy(u), copy(d)
+    MLT.launch!(MLT.dr_update_ml_at!, d1, u1, z, m, 0.3, 0.9, -1.0)
+    for I in CartesianIndices(d2); MLT.dr_update_ml_at!(I, d2, u2, z, m, 0.3, 0.9, -1.0); end
+    @test u1 == u2 && d1 == d2
+    v = view(zeros(n .+ 2), 2:n[1]+1, 2:n[2]+1, 2:n[3]+1)            # a view (unknowns inside ghost-padded arrays)
+    MLT.launch!(MLT.restore_at!, v, z); @test v == z
+    MLT.launch!(MLT.zero_at!, v); @test all(iszero, v)
+    # switched off: serial (no task allocated), same results; the previous setting is returned and restored
+    @test cpu_threads!() === true
+    @test cpu_threads!(false) === true && cpu_threads!() === false
+    u3, d3 = copy(u), copy(d)
+    upd(d, u, z, m) = MLT.launch!(MLT.dr_update_ml_at!, d, u, z, m, 0.3, 0.9, -1.0)
+    upd(copy(d), copy(u), z, m); @test (@allocated upd(d3, u3, z, m)) == 0
+    @test u3 == u2 && d3 == d2
+    @test cpu_threads!(true) === false && cpu_threads!() === true
+    @info "threaded CPU loops tested with $(Threads.nthreads()) thread(s)"
+end
