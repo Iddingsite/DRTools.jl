@@ -103,57 +103,90 @@ end
 end
 
 """
-Inverse of the symmetric `A` (N × N, unit diagonal) through `A = L D Lᵀ` with clamped pivots (a modified Cholesky
+    Ai = spd_inverse_n(A, τ)
+
+Inverse of the symmetric N × N `A` (unit diagonal) through `A = L D Lᵀ` with clamped pivots (a modified Cholesky
 factorisation), `L⁻ᵀ D'⁻¹ L⁻¹`: exactly `A⁻¹` when every pivot is at least `τ`. A pivot in `[-√eps, τ)` is a direction
 the working precision cannot resolve (rounding makes it either sign): it is set to `τ` and decoupled from the later
 directions (its column of `L` set to 0), so that the error does not propagate; the result stays symmetric positive
 definite. A pivot below `-√eps`: `A` is not positive definite, and the result is NaN (an error for the caller).
 Uncoupled rows and columns of `A` (identity rows) stay uncoupled, with exact zeros.
 """
-@inline function spd_inverse_n(A::SMatrix{N,N,T}, τ) where {N,T}
-    L = zero(MMatrix{N,N,T}); d = zero(MVector{N,T})
-    neg = -sqrt(eps(T)); bad = false
-    @inbounds for j in 1:N
-        s = A[j, j]
-        for k in 1:j-1
-            s -= L[j, k] * L[j, k] * d[k]
-        end
-        L[j, j] = one(T)
-        bad |= s < neg
-        if s >= τ
-            d[j] = s
-            for i in j+1:N
-                t = A[i, j]
-                for k in 1:j-1
-                    t -= L[i, k] * L[j, k] * d[k]
-                end
-                L[i, j] = t / s
-            end
-        else                                               # unresolved direction: τ, decoupled (L[i, j] = 0)
-            d[j] = τ
-        end
-    end
-    bad && return SMatrix{N,N,T}(ntuple(_ -> T(NaN), Val(N * N)))
-    Li = zero(MMatrix{N,N,T})                              # L⁻¹ (unit lower triangular), column by column
-    @inbounds for j in 1:N
-        Li[j, j] = one(T)
+@inline spd_inverse_n(A::SMatrix{N,N,T}, τ) where {N,T} = ldlt_inverse_unrolled(A, T(τ))
+
+# --- the block inverse, unrolled -------------------------------------------------------------------------------------
+#
+# The algorithm, for a symmetric A with unit diagonal (written out as plain loops in `ldlt_inverse_reference`,
+# test/test_patches_vertex3d.jl, which the tests compare with this version entry by entry):
+#
+#   1. A = L D Lᵀ:   d_j  = A_jj - Σ_{k<j} L_jk² d_k
+#                    L_ij = (A_ij - Σ_{k<j} L_ik L_jk d_k) / d_j                    (i > j)
+#      a pivot d_j < τ is set to τ, with L_ij = 0 (decoupled); d_j < -√eps flags A as not positive definite.
+#   2. L⁻¹ (unit lower triangular):   (L⁻¹)_ij = -Σ_{k=j}^{i-1} L_ik (L⁻¹)_kj          (i > j)
+#   3. A⁻¹ = L⁻ᵀ D⁻¹ L⁻¹:              X_ij = Σ_{k ≥ max(i,j)} (L⁻¹)_ki (L⁻¹)_kj / d_k
+#
+# Why unrolled: each entry is a local scalar (L_i_j, d_j, Li_i_j, X_i_j), so no array is created and nothing can be
+# heap-allocated. The same algorithm on MMatrix work arrays allocated when bounds checks are on (`--check-bounds=yes`,
+# as in CI): their error paths keep the arrays on the heap, an allocation on the CPU and an error inside a GPU kernel.
+#
+# Each step function below returns the assignments of one step, for a given N, as a list of expressions.
+
+# names of the local scalars
+sym_L(i, k)  = Symbol(:L_, i, :_, k)                       # L_ik, i > k
+sym_d(k)     = Symbol(:d_, k)                              # pivot d_k
+sym_Li(i, k) = i == k ? :(one(T)) : Symbol(:Li_, i, :_, k) # (L⁻¹)_ik, i ≥ k (unit diagonal)
+sym_X(i, j)  = Symbol(:X_, min(i, j), :_, max(i, j))       # X_ij = X_ji
+"`init - t₁ - t₂ - …` and `init + t₁ + t₂ + …` as expressions (the order of the loops of the reference)."
+minus_sum(init, terms) = foldl((acc, t) -> :($acc - $t), terms; init)
+plus_sum(init, terms)  = foldl((acc, t) -> :($acc + $t), terms; init)
+
+"Step 1: the pivots d_j and the columns of L, clamped and decoupled where unresolved."
+function ldlt_exprs(N)
+    ex = Expr[]
+    for j in 1:N
+        pivot = minus_sum(:(A[$j, $j]), [:($(sym_L(j, k)) * $(sym_L(j, k)) * $(sym_d(k))) for k in 1:j-1])
+        ok = Symbol(:ok_, j)
+        push!(ex, :(s = $pivot), :(bad |= s < neg), :($ok = s >= τ), :($(sym_d(j)) = ifelse($ok, s, τ)))
         for i in j+1:N
-            t = zero(T)
-            for k in j:i-1
-                t -= L[i, k] * Li[k, j]
-            end
-            Li[i, j] = t
+            num = minus_sum(:(A[$i, $j]), [:($(sym_L(i, k)) * $(sym_L(j, k)) * $(sym_d(k))) for k in 1:j-1])
+            push!(ex, :($(sym_L(i, j)) = ifelse($ok, $num / $(sym_d(j)), zero(T))))
         end
     end
-    X = zero(MMatrix{N,N,T})                               # X = L⁻ᵀ D⁻¹ L⁻¹, X[i, j] = Σ_{k ≥ max(i, j)} Li[k, i] Li[k, j] / d[k]
-    @inbounds for j in 1:N, i in 1:j
-        t = zero(T)
-        for k in j:N
-            t += Li[k, i] * Li[k, j] / d[k]
-        end
-        X[i, j] = t; X[j, i] = t
+    return ex
+end
+
+"Step 2: the entries of L⁻¹ below the diagonal."
+function unit_lower_inverse_exprs(N)
+    ex = Expr[]
+    for j in 1:N, i in j+1:N
+        entry = minus_sum(:(zero(T)), [:($(sym_L(i, k)) * $(sym_Li(k, j))) for k in j:i-1])
+        push!(ex, :($(sym_Li(i, j)) = $entry))
     end
-    return SMatrix(X)
+    return ex
+end
+
+"Step 3: the upper triangle of X = L⁻ᵀ D⁻¹ L⁻¹."
+function inverse_exprs(N)
+    ex = Expr[]
+    for j in 1:N, i in 1:j
+        entry = plus_sum(:(zero(T)), [:($(sym_Li(k, i)) * $(sym_Li(k, j)) / $(sym_d(k))) for k in j:N])
+        push!(ex, :($(sym_X(i, j)) = $entry))
+    end
+    return ex
+end
+
+@generated function ldlt_inverse_unrolled(A::SMatrix{N,N,T}, τ::T) where {N,T}
+    return quote
+        neg = -sqrt(eps(T))
+        bad = false
+        @inbounds begin
+            $(ldlt_exprs(N)...)
+            $(unit_lower_inverse_exprs(N)...)
+            $(inverse_exprs(N)...)
+        end
+        bad && return SMatrix{$N,$N,T}($(fill(:(T(NaN)), N * N)...))
+        return SMatrix{$N,$N,T}($((sym_X(i, j) for j in 1:N for i in 1:N)...))
+    end
 end
 
 # --- kernels -----------------------------------------------------------------------------------------------------------

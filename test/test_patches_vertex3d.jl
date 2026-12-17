@@ -27,6 +27,49 @@ function dense_vertex_stars(A, x, s; mask=nothing)
     return Mi
 end
 
+"""
+The block inverse of `spd_inverse_n` as plain loops (the readable definition): `A = L D Lᵀ` with pivots below `τ` set
+to `τ` and decoupled (column of L set to 0), NaN if a pivot is below `-√eps`; then `L⁻¹` and `X = L⁻ᵀ D⁻¹ L⁻¹`.
+The package's unrolled version must give the same numbers.
+"""
+function ldlt_inverse_reference(A::AbstractMatrix{T}, τ) where {T}
+    N = size(A, 1)
+    L, d, bad = zeros(T, N, N), zeros(T, N), false
+    for j in 1:N                                           # 1. L and D
+        s = A[j, j]
+        for k in 1:j-1
+            s -= L[j, k] * L[j, k] * d[k]
+        end
+        bad |= s < -sqrt(eps(T))
+        d[j] = s >= τ ? s : T(τ)
+        for i in j+1:N
+            t = A[i, j]
+            for k in 1:j-1
+                t -= L[i, k] * L[j, k] * d[k]
+            end
+            L[i, j] = s >= τ ? t / s : zero(T)             # unresolved direction: decoupled
+        end
+    end
+    bad && return fill(T(NaN), N, N)
+    Li = Matrix{T}(I, N, N)                                # 2. L⁻¹, unit lower triangular
+    for j in 1:N, i in j+1:N
+        t = zero(T)
+        for k in j:i-1
+            t -= L[i, k] * Li[k, j]
+        end
+        Li[i, j] = t
+    end
+    X = zeros(T, N, N)                                     # 3. X = L⁻ᵀ D⁻¹ L⁻¹
+    for j in 1:N, i in 1:j
+        t = zero(T)
+        for k in j:N
+            t += Li[k, i] * Li[k, j] / d[k]
+        end
+        X[i, j] = X[j, i] = t
+    end
+    return X
+end
+
 "The 78 block slots of a 3D vertex-star workspace as vertex-sized host arrays (whatever the storage layout)."
 star_blocks(M) = ntuple(s -> Array(DynamicRelaxationTools.bslot(M.B, s)), 78)
 
@@ -116,19 +159,21 @@ star_blocks(M) = ntuple(s -> Array(DynamicRelaxationTools.bslot(M.B, s)), 78)
         D = DynamicRelaxationTools
         for T in (Float64, Float32), N in (4, 12)
             τ = 16 * eps(T)
-            Q = Matrix(qr(randn(N, N)).Q)
+            Q = Matrix(qr([sin(1.3i + 0.7j^2) for i in 1:N, j in 1:N]).Q)   # deterministic orthogonal basis
             λs = collect(range(T(0.2), T(2), length=N)); λs[1:3] .= (T(1e-12), T(1e-9), T(0))   # rank-deficient SPD
             A = Q * Diagonal(λs) * Q'; w = 1 ./ sqrt.(diag(A)); A = T.(Symmetric(w .* A .* w'))
             Ai = D.spd_inverse_n(D.SMatrix{N,N,T}(A), τ)
             mx = maximum(abs, Ai)                                  # was 1e218 (Float64) / Inf (Float32) before decoupling
-            @test all(isfinite, Ai) && mx <= 1e3 / τ && Ai == Ai'
+            @test all(isfinite, Ai) && mx <= 1e2 / τ && Ai == Ai'
             @test eigmin(Symmetric(Float64.(Matrix(Ai)))) >= -10 * N * eps(T) * mx   # positive up to rounding
+            @test Ai == ldlt_inverse_reference(A, τ)              # the unrolled code is the plain-loop algorithm
             λs[1] = T(-0.3)                                       # indefinite: NaN (flagged by the caller)
             A = Q * Diagonal(λs) * Q'; w = 1 ./ sqrt.(abs.(diag(A))); A = T.(Symmetric(w .* A .* w'))
             all(>(0), diag(A)) && @test all(isnan, D.spd_inverse_n(D.SMatrix{N,N,T}(A), τ))
-            B = T.(Matrix(qr(randn(N, N)).Q) * Diagonal(range(0.5, 2, length=N)) * Matrix(qr(randn(N, N)).Q)')
+            B = T.(Q * Diagonal(range(0.5, 2, length=N)) * Matrix(qr([cos(0.9i * j + i) for i in 1:N, j in 1:N]).Q)')
             B = (B + B') / 2; B = B + N * I; wb = 1 ./ sqrt.(diag(B)); B = wb .* B .* wb'
             @test D.spd_inverse_n(D.SMatrix{N,N,T}(B), τ) ≈ inv(B) rtol = (T == Float32 ? 1e-4 : 1e-10)   # exact when resolved
+            @test D.spd_inverse_n(D.SMatrix{N,N,T}(B), τ) == ldlt_inverse_reference(B, τ)
         end
     end
 
