@@ -64,7 +64,7 @@ export DRParams, set_λmax!, set_λmin!, invalidate!, reset_ardr!, update_dr_par
 export FSAIPreconditioner, fsai_preconditioner!, fsai_preconditioner, fsai_mul!, reset_momentum!
 export VertexPatches, patch_preconditioner!, patch_preconditioner, patch_solve!
 export MultilevelPreconditioner, multilevel_preconditioner!, multilevel_apply!, λmax_multilevel!
-export dr_coefficients, ardr_coefficients, λmin_rayleigh, zeros_like
+export dr_coefficients, ardr_coefficients, λmin_rayleigh, zeros_like, cpu_threads!
 export PHControl, ph_begin!, ph_check!, ph_penalty, ph_penalty!
 export Relaxation, relax!
 export StoppingCriterion, set_reference!, reset_reference!, reset_window!, residual_error!

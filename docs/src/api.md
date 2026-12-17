@@ -73,6 +73,7 @@ dr_update!
 dr_coefficients
 ardr_coefficients
 zeros_like
+cpu_threads!
 ```
 
 ## Powell-Hestenes outer loops

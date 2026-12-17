@@ -105,7 +105,8 @@ fields with a mask, in Float64 and Float32. To keep it that way:
 - the pointwise operations (colouring, extraction, masks, DR updates, multilevel transfers and smoothing) are loops on
   the CPU and one generic KernelAbstractions kernel on GPUs. With several Julia threads (`julia -t 8`), the CPU loops
   over arrays of at least 16 384 entries are split across the threads along the last dimension; such a threaded
-  launch allocates its tasks (about 1.6 kB), smaller arrays run serially and allocate nothing;
+  launch allocates its tasks (about 1.6 kB), smaller arrays run serially and allocate nothing. `cpu_threads!(false)`
+  makes every CPU loop serial (when the caller already uses the cores: MPI ranks, a threaded loop over subdomains);
 - loops over the fields are `map`s over tuples, unrolled at compile time. Indexing a heterogeneous tuple with a
   runtime integer would be type-unstable;
 - the extreme eigenpairs of the Lanczos tridiagonal matrix come from bisection and inverse iteration on preallocated

@@ -116,5 +116,13 @@ end
     v = view(zeros(n .+ 2), 2:n[1]+1, 2:n[2]+1, 2:n[3]+1)            # a view (unknowns inside ghost-padded arrays)
     MLT.launch!(MLT.restore_at!, v, z); @test v == z
     MLT.launch!(MLT.zero_at!, v); @test all(iszero, v)
+    # switched off: serial (no task allocated), same results; the previous setting is returned and restored
+    @test cpu_threads!() === true
+    @test cpu_threads!(false) === true && cpu_threads!() === false
+    u3, d3 = copy(u), copy(d)
+    upd(d, u, z, m) = MLT.launch!(MLT.dr_update_ml_at!, d, u, z, m, 0.3, 0.9, -1.0)
+    upd(copy(d), copy(u), z, m); @test (@allocated upd(d3, u3, z, m)) == 0
+    @test u3 == u2 && d3 == d2
+    @test cpu_threads!(true) === false && cpu_threads!() === true
     @info "threaded CPU loops tested with $(Threads.nthreads()) thread(s)"
 end
