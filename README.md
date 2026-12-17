@@ -174,7 +174,7 @@ l  = λmax_lanczos!(lw, residual!, R, x, args...; mask, D=pc.D, k=5, v0=l.u, bou
 | `λmax_gershgorin` | `max_i G_i / abs(A_ii)`, an upper bound of λmax(D⁻¹A) | as `probe` |
 | `λmax_lanczos` | Ritz value `θ` (lower bound), upper estimates `θ + abs(β_k)` and `θ + abs(β_k z_k)`, Ritz vector `u` | `k + 2` |
 | `fsai_preconditioner` | FSAI preconditioner `M = GᵀG` (same-field pattern, closed form), used in place of the Jacobi preconditioner in `dr_update!`, `update_dr_parameters!` and `λmax_lanczos!` (keyword `M`) | as `diagonal_preconditioner`, `period ≥ 2w + 1` |
-| `MultilevelPreconditioner` | BPX (Bramble-Pasciak-Xu) or V-cycle preconditioner from rediscretised levels (user-provided coarse problems), for `dr_update!` and AR-DR; λmax of `M A` by `λmax_multilevel!` | setup: probing per level; application: BPX ≈ 3, V-cycle ≈ 9 Jacobi iterations |
+| `MultilevelPreconditioner` | BPX (Bramble-Pasciak-Xu) or V-cycle preconditioner from rediscretised levels (user-provided coarse problems), for `dr_update!` and AR-DR; Jacobi, star-patch or Chebyshev smoothing, linear or flux-preserving transfers (robust in the penalty with star smoothing and the flux-preserving transfer); λmax of `M A` by `λmax_multilevel!` | setup: probing per level; application with Jacobi smoothing: BPX ≈ 3, V-cycle ≈ 9 Jacobi iterations |
 | `patch_preconditioner` | star patches (`StarPatches`): on 2D staggered `(Vx, Vy)` the 4×4 blocks around each grid vertex; on 3D `(Vx, Vy, Vz)` the 4×4 blocks of the four face velocities around each grid edge (`center = :edge`, default) or the 12×12 blocks of the twelve around each vertex (`center = :vertex`): additive Schwarz, robust where a grad-div (penalty, bulk viscosity) term dominates the viscosity; used in place of the Jacobi preconditioner in `dr_update!`, `update_dr_parameters!` and `λmax_lanczos!` (keyword `M`) | `12 + 2` in 2D, `54 + 2` in 3D (periods 2 along the field, 3 across) |
 | `update_dr_parameters!` | DR parameters α, β of a `DRParams`: λmin by Rayleigh quotient (damping), or AR-DR | 2 reductions per `nout` (AR-DR: 1 per `nrestart`) |
 | `extrapolate!` | the initial guess of a time step: extrapolation of the previous solutions | 0 (no reduction) |
@@ -201,7 +201,9 @@ The test suite (`test/`, own environment) compares every estimator with exact re
   [GMD 19, 5343 (2026)](https://gmd.copernicus.org/articles/19/5343/2026/), against the dense Jacobian and the
   hand-derived Gershgorin estimates;
 - the multilevel preconditioners (BPX, V-cycle): exact adjoint transfers, symmetry, DR iterations independent of the
-  resolution on the 1D Poisson and 2D Stokes prototypes, JLArrays and Metal (Float32);
+  resolution on the 1D Poisson and 2D Stokes prototypes, JLArrays and Metal (Float32); with the flux-preserving
+  transfer and star (or Chebyshev–star) smoothing, DR iterations independent of the penalty (2D Stokes, 64²–128²:
+  70–610 from γ/η̄ = 1 to 10⁶, against up to 188 610 with the linear transfer and star smoothing; 3D, 32³: 110–300);
 - the FSAI preconditioner, against the dense FSAI and in DR solves (30–45 % fewer iterations than Jacobi on the
   prototypes);
 - the vertex patches, against a dense additive Schwarz, a direct solve with a weak inclusion (converged inside it,

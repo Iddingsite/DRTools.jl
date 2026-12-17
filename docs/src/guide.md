@@ -319,8 +319,8 @@ end
 Jacobi and FSAI act locally: the DR iterations still grow like the number of cells across the domain. A multilevel
 preconditioner damps every band of the spectrum on the grid that resolves it, and makes the iteration count (nearly)
 independent of the resolution. [`MultilevelPreconditioner`](@ref) builds one from **rediscretised** levels: the same
-residual function on grids coarsened by 2, with coarsened coefficients that you provide (for example harmonic averages of
-the viscosity). Nothing is assembled or stored but the level fields, a probed diagonal per level and work arrays (≤ 1/3
+residual function on grids coarsened by 2, with coarsened coefficients that you provide (the package transfers residuals
+and corrections, it does not coarsen grids or coefficients). Nothing is assembled or stored but the level fields, a probed diagonal per level and work arrays (≤ 1/3
 of the fine fields in 2D, 1/7 in 3D).
 
 ```julia
@@ -338,21 +338,72 @@ end
 - **`kind = :bpx`** (Bramble, Pasciak and Xu, 1990), additive: the residual is restricted down to every level, scaled
   by the level diagonals and prolonged back up, all levels summed. No coarse operator is applied during the solve: one
   application costs a few passes over the data (about 3 Jacobi iterations in the tests). **`kind = :vcycle`**: the
-  multigrid V-cycle, with `ν` damped-Jacobi sweeps before and after the coarse correction on every level (the level
+  multigrid V-cycle, with `ν` smoothing sweeps before and after the coarse correction on every level (the level
   operator applied through the residual), `νc` sweeps on the coarsest. Fewer DR iterations, each one dearer (about 9
-  Jacobi iterations with `ν = 2`).
+  Jacobi iterations with `ν = 2` and Jacobi smoothing).
+- **`smoother`**: `:jacobi` (default, damped Jacobi), `:star` (damped additive Schwarz on the [`StarPatches`](@ref) of
+  each level), `:chebyshev` and `:chebyshev_star` (V-cycle only: one Chebyshev polynomial of degree `ν` in D⁻¹A or
+  M⁻¹A on `[λmax / chebyshev_ratio, 1.05 λmax]`, `chebyshev_ratio = 10` by default, in place of `ν` sweeps). With BPX,
+  `:star` scales each level by M⁻¹ instead of D⁻¹. `star_center` chooses the patches of the star smoothers (default:
+  `:vertex` in 2D, `:edge` in 3D; `:vertex` in 3D gives the 12×12 vertex stars). See *Large grad-div terms* below.
 - **`layout`**, per field and direction: `:face` (interior faces, boundary faces fixed), `:cell` (cell centres, mirror
   ghosts: free slip, Neumann), `:cell_dirichlet` (cell centres, ghost = -value), `:node` (nodes including the
-  boundaries, fixed ones masked). Transfers: linear interpolation per direction; restriction = transpose / 2ᴺ. Each
+  boundaries, fixed ones masked), `:cell_constant` (cell centres, piecewise constant: each fine cell takes its
+  parent's value). Transfers: linear interpolation per direction (constant for `:cell_constant`); restriction =
+  transpose / 2ᴺ. Each
   coarser level must have the coarsened sizes (2m - 1 → m - 1 faces, 2m → m cells, 2m - 1 → m nodes).
 - **Coefficients.** The operator of each level is `A e = s (R(e) - R(0))`: pressures, boundary values and sources of
   the level problems do not matter, only the coefficients. After a change of the coefficients (nonlinear problems),
   update them on all levels and call [`multilevel_preconditioner!`](@ref).
 - **AR-DR only**: λ-based damping would need λmin in the M⁻¹ norm, which neither preconditioner provides.
 - **Limits.** Rediscretisation with geometric transfers does not follow sharp coefficient jumps: with high viscosity
-  contrasts the constant grows (it stays nearly independent of the resolution in the tests), and with a large
-  Powell-Hestenes penalty relative to the viscosity it grows like √(γ/η). On coarse levels too small for the
-  coefficient structure (thin layers), the V-cycle can lose its advantage.
+  contrasts the constant grows (it stays nearly independent of the resolution in the tests). With a large
+  Powell-Hestenes penalty relative to the viscosity and the default Jacobi smoothing, it grows like √(γ/η): use the
+  flux-preserving transfer with star smoothing (below). On coarse levels too small for the coefficient structure
+  (thin layers, shear bands), the V-cycle can lose its advantage.
+
+### Large grad-div terms: flux-preserving transfer and star smoothing
+
+A grad-div term `γ ∇(∇·v)` (Powell-Hestenes or penalty term, bulk viscosity) with `γ ≫ η` makes the divergence-free
+velocity fields near-null modes. Multigrid stays robust in `γ/η` only with **both** (Schöberl, 1999; Arnold et al.,
+2000):
+
+1. a smoother whose local blocks contain the local divergence-free fields: the star patches (`smoother = :star` or
+   `:chebyshev_star`), not Jacobi;
+2. a prolongation that keeps divergence-free coarse fields divergence-free: the flux-preserving (lowest-order
+   Raviart–Thomas) transfer, linear along each velocity's normal and constant across it.
+
+```julia
+flux = ((:face, :cell_constant), (:cell_constant, :face))                       # 2D: (Vx, Vy)
+# 3D: ((:face, :cell_constant, :cell_constant), (:cell_constant, :face, :cell_constant), (:cell_constant, :cell_constant, :face))
+M = MultilevelPreconditioner(residual!, levels; layout=flux, kind=:vcycle, smoother=:chebyshev_star)
+```
+
+Either alone is not enough: with the linear transfer the star smoother still degrades (2D Stokes, 64², γ/η̄ = 10⁶:
+21 780 DR iterations), and with Jacobi smoothing the flux transfer does too (13 720); together they need 130. DR
+iterations, 2D penalised Stokes with an inclusion, rediscretised levels to 8², AR-DR to 10⁻⁸:
+
+| γ/η̄ | single-level star | V-cycle, flux + star | V-cycle, flux + Chebyshev–star | BPX, flux + star |
+|---|---|---|---|---|
+| 1 | 820 – 2 520 | 130 – 440 | 110 – 210 | 770 – 910 |
+| 10⁶ | 2 220 – 15 720 | 130 – 360 | 70 – 220 | 310 – 790 |
+
+(ranges over a strong and a weak inclusion, 64² and 128²; see Validation). The iteration count no longer depends on γ,
+so a large γ is cheap: fewer Powell-Hestenes passes for the same inner cost, up to the precision limit (γ/η ≲ 10⁵–10⁶
+in Float32). Chebyshev–star needs up to 2.3 times fewer iterations than star sweeps for the same work per cycle;
+Chebyshev with Jacobi is not robust. At γ ≈ η the linear transfer is slightly better (it interpolates smooth fields
+to second order). The same holds in 3D with the edge stars (32³: 110–300 DR iterations, flat in γ).
+
+- **Setup cost.** Per level: the probing and factorisation of the star patches and λmax(M⁻¹A) (Lanczos), as for
+  single-level patches; refresh with [`multilevel_preconditioner!`](@ref) when the coefficients change. The Chebyshev
+  smoothers need it most: their interval ends at 1.05 λmax, and a λmax underestimated by 20 % (stale coefficients) can
+  make the V-cycle indefinite, where damped sweeps tolerate a factor 2.
+- **3D: edge or vertex stars.** `star_center = :vertex` smooths with the 12×12 vertex stars: 1.3–1.8 times fewer DR
+  iterations than the default edge stars in most cases (32³), each one dearer; on one CPU thread the solve times were
+  equal or slightly longer.
+- **Coarse coefficients.** The levels are rediscretised: their coefficients (viscosity, γ) are yours to coarsen, and
+  they decide the quality of the coarse correction. Refresh the levels with [`multilevel_preconditioner!`](@ref) when
+  the coefficients change.
 
 ## Star patches (vertex and edge)
 

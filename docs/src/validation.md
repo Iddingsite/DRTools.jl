@@ -283,6 +283,66 @@ BPX needs 340–520 DR iterations from 128² to 2048² (Jacobi: 2100 to 6700 up 
 1024² on one CPU core; with 10 inclusions of viscosity contrast 10⁶ it needs 6000–12000, flat from 256² on.
 No allocation and type stability of the applications, the DR update and the λmax estimate (`test_allocations.jl`).
 
+### Large penalty: flux-preserving transfer and star smoothing
+
+`test/test_multilevel.jl` also checks: a divergence-free coarse field (curl of a vertex stream function) stays
+divergence-free to round-off with the flux-preserving transfer `(:face, :cell_constant)` and not with the linear one
+(maximum divergence 4.6 relative to the field); the V-cycle and BPX with star smoothing, and the V-cycle with Chebyshev
+smoothing, are symmetric positive definite; with the flux transfer, star and Chebyshev–star smoothing keep the DR
+iteration count within 1.5 times from γ/η̄ = 10² to 10⁴ in 2D (32²) and 3D (16³), where Jacobi smoothing more than
+doubles it; no allocation for every smoother; the JLArrays code paths of BPX and the V-cycle with star and
+Chebyshev–star smoothing equal the CPU ones (Float32, Float64).
+
+2D penalised Stokes prototype (inclusion of radius 0.2, η = 10² (strong) or 10⁻³ (weak) in η = 1, γ = (γ/η̄) mean(η),
+free slip, a pressure gradient as forcing), rediscretised levels to 8², AR-DR to ‖R‖/‖R(0)‖ < 10⁻⁸; DR iterations,
+64² / 128²; V-cycle with ν = 2:
+
+| γ/η̄ | inclusion | Jacobi (one level) | star (one level) | linear + Jacobi | flux + Jacobi | linear + star | flux + star | flux + Chebyshev–star |
+|---|---|---|---|---|---|---|---|---|
+| 1 | strong | 2 100 / 4 040 | 1 070 / 2 520 | 170 / 150 | 300 / 410 | 100 / 130 | 130 / 190 | 140 / 110 |
+| 10² | strong | 6 270 / 12 460 | 2 810 / 7 600 | 380 / 420 | 880 / 1 350 | 150 / 180 | 280 / 330 | 130 / 160 |
+| 10⁴ | strong | 36 960 / 75 500 | 4 840 / 15 790 | 2 510 / 3 360 | 3 050 / 3 590 | 1 500 / 1 850 | 140 / 180 | 80 / 140 |
+| 10⁶ | strong | 142 080 / > 200 000 | 4 240 / 15 720 | 7 550 / 10 850 | 13 720 / 16 910 | 21 780 / 24 220 | 130 / 140 | 70 / 150 |
+| 1 | weak | 1 990 / 3 870 | 820 / 1 950 | 480 / 490 | 1 260 / 1 760 | 240 / 310 | 330 / 440 | 190 / 210 |
+| 10² | weak | 12 900 / 24 590 | 1 720 / 4 060 | 1 790 / 1 890 | 2 310 / 3 040 | 680 / 960 | 510 / 610 | 220 / 270 |
+| 10⁴ | weak | 62 390 / 120 660 | 3 560 / 13 300 | 8 320 / 7 920 | 9 080 / 11 380 | 8 490 / 11 670 | 330 / 470 | 220 / 220 |
+| 10⁶ | weak | 79 090 / 151 160 | 2 220 / 8 380 | 7 560 / 9 750 | 11 300 / 20 960 | 119 580 / 188 610 | 310 / 360 | 220 / 210 |
+
+Only the flux transfer with star or Chebyshev–star smoothing is flat in γ; Chebyshev with Jacobi smoothing is not
+robust either (64², strong inclusion: 130 → 9 310). BPX, 64², strong / weak inclusion: linear + star 380 → no
+convergence in 200 000 iterations at 10⁶; flux + star 770 / 910 at γ/η̄ = 1, 740 / 1 490 at 10², 340 / 900 at 10⁴,
+310 / 790 at 10⁶ (fewer iterations as γ grows).
+
+3D penalised Stokes prototype (the same inclusion, edge stars), 32³, levels to 4³, DR iterations, strong / weak
+inclusion:
+
+| γ/η̄ | Jacobi (one level) | star (one level) | V-cycle linear + star | V-cycle flux + star | BPX flux + star |
+|---|---|---|---|---|---|
+| 1 | 1 220 / 1 170 | 890 / 450 | 140 / 130 | 190 / 140 | 620 / 220 |
+| 10² | 2 760 / 7 860 | 2 120 / 1 160 | 140 / 740 | 300 / 150 | 450 / 210 |
+| 10⁴ | 14 860 / 30 740 | 2 730 / 2 330 | 1 330 / 8 970 | 220 / 110 | 380 / 150 |
+
+3D, smoother patches (`star_center`), 32³, V-cycle flux + Chebyshev–star, DR iterations, strong / weak inclusion: edge
+stars 100 / 70 (γ/η̄ = 1), 150 / 90 (10²), 190 / 70 (10⁴); vertex stars 140 / 50, 90 / 50, 120 / 50.
+
+Visco-elasto-plastic shear band (examples/shear_band_vep, one weak inclusion, η from 10⁻⁶ to 1.2·10⁵, γ = K Δt),
+frozen plastic states (Picard) of steps 10, 30 and 50, solved from zero velocity to ‖R‖/‖R(0)‖ < 10⁻⁶, rediscretised
+levels to 62 × 31; DR iterations (the range over the three steps):
+
+| grid | Jacobi | star patches (one level) | V-cycle flux + Chebyshev–star | V-cycle linear + Jacobi |
+|---|---|---|---|---|
+| 124 × 62 (2 levels) | 460–560 | 310–320 | 40 | 60 |
+| 248 × 124 (3 levels) | 780–920 | 520–590 | 40 | 60 |
+| 496 × 248 (4 levels) | 1 410–1 450 | 930–960 | 50 | 60 |
+
+At 496 × 248, one CPU thread: 0.56 s per solve for the V-cycle (setup 0.39 s), 1.21 s for star patches, 1.61 s for
+Jacobi. Here γ is not large next to the matrix viscosity, so the coarse correction does most of the work (the linear
+transfer with Jacobi smoothing also needs only 60 iterations).
+
+In Float32 this 2D test problem reaches a relative residual of about 10⁻⁴ only, with or without multigrid (the
+residual is a difference of terms that cancel near the solution); the V-cycle with star smoothing runs on Metal and
+matches the CPU (Float32) to 3·10⁻⁴.
+
 ## Vertex patches
 
 `test/test_patches.jl`:

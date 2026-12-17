@@ -101,9 +101,10 @@ end
 ml_apply(z, M, R)        = multilevel_apply!(z, M, R)
 ml_update(x, v, R, M, p) = dr_update!(x, v, R, M, p)
 ml_λmax(M)               = λmax_multilevel!(M)
-@testset "multilevel: no allocation, type stability ($kind)" for kind in (:bpx, :vcycle)
+@testset "multilevel: no allocation, type stability ($kind, $smoother)" for (kind, smoother) in
+        ((:bpx, :jacobi), (:bpx, :star), (:vcycle, :jacobi), (:vcycle, :star), (:vcycle, :chebyshev), (:vcycle, :chebyshev_star))
     lv = [begin R, x, a = setup_stokes2D(n; comp=false)[1:3]; (; R, x, args=a) end for n in (32, 16, 8)]
-    M  = MultilevelPreconditioner(residual_stokes2D!, lv; layout=((:face, :cell), (:cell, :face)), kind)
+    M  = MultilevelPreconditioner(residual_stokes2D!, lv; layout=((:face, :cell), (:cell, :face)), kind, smoother)
     R, x, args = setup_stokes2D(32; comp=false)[1:3]; residual_stokes2D!(R, x, args...)
     z, v = zeros_like(x), zeros_like(x)
     p = DRParams(; ardr=true, s=M.s[]); set_λmax!(p, ml_λmax(M).λmax)

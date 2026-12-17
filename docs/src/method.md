@@ -118,6 +118,25 @@ symmetric positive definite for any SPD level diagonals, and the symmetric V-cyc
 symmetric positive definite since `R ∝ Pᵀ` and the smoother is symmetric. λmax of `M A` comes from Lanczos in the
 A-inner product, in which `M A` is self-adjoint: one application of A and one of M per step, and no `M⁻¹`.
 
+**Robustness in γ.** For `A = A_η + γ Bᵀ B` (B the discrete divergence), subspace correction is robust in γ/η if the
+space decomposition decomposes the kernel of `B` stably (Schöberl, 1999; Lee et al., 2007): each divergence-free field
+is a sum of divergence-free pieces of the subspaces, with bounded energy. In a multigrid method this asks two things.
+The smoother's subspaces must contain local divergence-free fields: the star patches (2D vertex, 3D edge or vertex
+stars) do, Jacobi does not. And the prolongation must map divergence-free coarse fields to divergence-free fine
+fields. MAC velocities are the degrees of freedom of the lowest-order Raviart–Thomas element, whose spaces are nested:
+the natural prolongation is the inclusion, which keeps every face flux (constant across the face) and interpolates
+linearly along the normal; the fine divergence in each child cell then equals the coarse one (Arnold et al., 2000).
+This is the layout `:cell_constant` across the faces. The linear interpolation across the faces (`:cell`) is not
+flux preserving: a divergence-free coarse field gets a divergence of the order of its second differences, which the
+penalty amplifies by γ.
+
+**Smoothers.** Star smoothing: `z += ω M⁻¹(r - A z)`, ω = 1/λmax(M⁻¹A), M the additive Schwarz of the star patches
+of the level (symmetric, so the V-cycle stays symmetric positive definite). Chebyshev smoothing (Adams et al., 2003):
+on `[a, b] = [λmax/m, 1.05 λmax]` (m = `chebyshev_ratio`, 10 by default), with B = D⁻¹ or M⁻¹, θ = (b + a)/2,
+δ = (b - a)/2, σ = θ/δ: `z₁ = z₀ + B r₀ / θ`, then `d_k = ρ_k ρ_{k-1} d_{k-1} + (2ρ_k/δ) B r_{k-1}`, `z_k = z_{k-1} + d_k`,
+with ρ₀ = 1/σ, ρ_k = 1/(2σ - ρ_{k-1}) and r = r_level - A z: one application of A and one of B per degree, the same
+fixed polynomial before and after the coarse correction (symmetric V-cycle). λmin is not needed.
+
 ## Vertex and edge patches
 
 For a momentum operator with a grad-div term, `A v = -∇·(2η ε̇'(v)) - ∇(γ ∇·v)`, the divergence-free fields are
@@ -253,6 +272,14 @@ restarts); as `ρ → 1` (fine grids), `1/(1 - ρ)` amplifies the noise of `ρ`.
   *SIAM J. Matrix Anal. Appl.* 14, 45–58.
 - J. Schöberl (1999), Multigrid methods for a parameter dependent problem in primal variables, *Numer. Math.* 84,
   97–119.
+- Y.-J. Lee, J. Wu, J. Xu, L. Zikatanov (2007), Robust subspace correction methods for nearly singular systems,
+  *Math. Models Methods Appl. Sci.* 17, 1937–1963.
+- M. Benzi, M. A. Olshanskii (2006), An augmented Lagrangian-based approach to the Oseen problem, *SIAM J. Sci.
+  Comput.* 28, 2095–2113.
+- Y.-h. Shih, G. Stadler, F. Wechsung (2023), Robust multigrid techniques for augmented Lagrangian preconditioning of
+  incompressible Stokes equations with extreme viscosity variations, *SIAM J. Sci. Comput.* 45, S27–S53.
+- M. Adams, M. Brezina, J. Hu, R. Tuminaro (2003), Parallel multigrid smoothing: polynomial versus Gauss–Seidel,
+  *J. Comput. Phys.* 188, 593–610.
 - D. N. Arnold, R. S. Falk, R. Winther (2000), Multigrid in H(div) and H(curl), *Numer. Math.* 85, 197–217.
 - J. Xu (1992), Iterative methods by space decomposition and subspace correction, *SIAM Review* 34, 581–613.
 - P. E. Farrell, L. Mitchell, F. Wechsung (2019), An augmented Lagrangian preconditioner for the 3D stationary

@@ -124,8 +124,10 @@ end
         @test out.z ≈ ref.z rtol = 10rt
         @test out.r < 1e-3                                                       # 40 iterations: converging
     end
-    @testset "multilevel preconditioner on device views (Stokes 2D, $kind), $T" for T in (Float32, Float64), kind in (:bpx, :vcycle)
-        lay = ((:face, :cell), (:cell, :face))
+    lin2, flux2 = ((:face, :cell), (:cell, :face)), ((:face, :cell_constant), (:cell_constant, :face))
+    @testset "multilevel preconditioner on device views (Stokes 2D, $kind, $smoother), $T" for T in (Float32, Float64),
+            (kind, smoother, lay) in ((:bpx, :jacobi, lin2), (:vcycle, :jacobi, lin2), (:bpx, :star, flux2),
+                                      (:vcycle, :star, flux2), (:vcycle, :chebyshev_star, flux2))
         res = map((Array, JLArray)) do AT
             dev(A) = AT(T.(A))
             lv = map((16, 8, 4)) do q
@@ -134,7 +136,7 @@ end
                 xd = (view(Vx, 2:size(Vx, 1)-1, 2:size(Vx, 2)-1), view(Vy, 2:size(Vy, 1)-1, 2:size(Vy, 2)-1))
                 (; R=map(dev, R), x=xd, args=(dev(Pt), dev(ηc), dev(ηv), dev(ηb), dev(γ), T(Δx), T(Δy), comp, map(dev, w)))
             end
-            M = MultilevelPreconditioner(residual_stokes2D!, collect(lv); layout=lay, kind)
+            M = MultilevelPreconditioner(residual_stokes2D!, collect(lv); layout=lay, kind, smoother)
             r = map(c -> dev(sin.(reshape(1:length(c), size(c)))), lv[1].R)
             z = map(c -> dev(zeros(size(c))), lv[1].R); multilevel_apply!(z, M, r)
             (; z=map(Array, z), λ=λmax_multilevel!(M; bound=:ritz).θ)

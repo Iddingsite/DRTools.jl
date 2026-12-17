@@ -5,7 +5,7 @@ const MLT = DynamicRelaxationTools
 mlflat(t) = vcat(vec.(Array.(t isa Tuple ? collect(t) : [t]))...)
 
 "DR (AR-DR) solve to ‖R‖/‖R(0)‖ < tol with Jacobi or a multilevel preconditioner; returns the iterations."
-function ml_dr_solve(res!, mk, n, kind; layout, tol=1e-8, itmax=100_000, nmin=4)
+function ml_dr_solve(res!, mk, n, kind; layout, tol=1e-8, itmax=100_000, nmin=4, smoother=:jacobi, star_center=nothing)
     R, x, args = mk(n)
     if kind === :jacobi
         pc = diagonal_preconditioner(res!, R, x, args...; base=:zero); P = pc.P; s = pc.s
@@ -17,7 +17,7 @@ function ml_dr_solve(res!, mk, n, kind; layout, tol=1e-8, itmax=100_000, nmin=4)
             (m ÷ 2 < nmin || isodd(m)) && break
             m ÷= 2
         end
-        P = MultilevelPreconditioner(res!, levels; layout, kind); s = P.s[]
+        P = MultilevelPreconditioner(res!, levels; layout, kind, smoother, star_center); s = P.s[]
         λ = λmax_multilevel!(P).λmax
     end
     dr = DRParams(; ardr=true, nrestart=5, s); set_λmax!(dr, λ)
@@ -36,7 +36,8 @@ ml_stokes(n) = (s = setup_stokes2D(n; comp=false); s[3][1] .= [sin(3i / n) * cos
 @testset "Multilevel preconditioners" begin
     @testset "transfers: restriction = prolongationᵀ / 2ᴺ" begin
         for (codes, nf) in (((1,), (15,)), ((2,), (16,)), ((3,), (16,)), ((4,), (17,)), ((1, 2), (15, 16)),
-                            ((2, 1), (16, 15)), ((4, 3), (17, 8)), ((1, 2, 4), (7, 8, 9)))
+                            ((2, 1), (16, 15)), ((4, 3), (17, 8)), ((1, 2, 4), (7, 8, 9)), ((5,), (16,)),
+                            ((1, 5), (15, 16)), ((5, 1), (16, 15)), ((1, 5, 5), (7, 8, 6)))
             N  = length(nf); nc = ntuple(d -> MLT.coarse_length(codes[d], nf[d]), N)
             c  = randn(nc...); f = randn(nf...); Pc = zeros(nf...); Rf = zeros(nc...)
             pb = ntuple(d -> zeros(ntuple(q -> q <= d ? nf[q] : nc[q], N)...), N - 1)
@@ -50,6 +51,25 @@ ml_stokes(n) = (s = setup_stokes2D(n; comp=false); s[3][1] .= [sin(3i / n) * cos
         @test_throws ArgumentError MLT.coarse_length(1, 16)
         @test_throws ArgumentError MLT.coarse_length(2, 15)
         @test_throws ArgumentError MLT.layout_code(:edge)
+        c = [1.0, 2.0, 3.0]; f = zeros(6); MLT.prolong_field!(f, c, (), (5,)); @test f == [1, 1, 2, 2, 3, 3]
+    end
+
+    @testset "flux-preserving transfer: divergence-free coarse fields stay divergence-free" begin
+        # coarse field: discrete curl of a vertex stream function ψ (0 on the boundary), interior faces of an nc × nc grid
+        nc, nf = 8, 16; H, h = 1 / nc, 1 / nf
+        ψ = zeros(nc + 1, nc + 1); ψ[2:nc, 2:nc] .= [sin(1.7i + j^2) for i in 2:nc, j in 2:nc]
+        Vx = [(ψ[i+1, j+1] - ψ[i+1, j]) / H for i in 1:nc-1, j in 1:nc]       # ∂ψ/∂y
+        Vy = [-(ψ[i+1, j+1] - ψ[i, j+1]) / H for i in 1:nc, j in 1:nc-1]      # -∂ψ/∂x
+        div(vx, vy, n, Δ) = [((i < n ? vx[i, j] : 0.0) - (i > 1 ? vx[i-1, j] : 0.0) +
+                              (j < n ? vy[i, j] : 0.0) - (j > 1 ? vy[i, j-1] : 0.0)) / Δ for i in 1:n, j in 1:n]
+        @test maximum(abs, div(Vx, Vy, nc, H)) < 1e-12
+        for (cx, cy, robust) in (((1, 5), (5, 1), true), ((1, 2), (2, 1), false))   # (:face, :cell_constant) / (:face, :cell)
+            fx, fy = zeros(nf - 1, nf), zeros(nf, nf - 1)
+            MLT.prolong_field!(fx, Vx, (zeros(nf - 1, nc),), cx); MLT.prolong_field!(fy, Vy, (zeros(nf, nc - 1),), cy)
+            dv = maximum(abs, div(fx, fy, nf, h)) / maximum(abs, Vx)
+            robust ? (@test dv < 1e-12) : (@test dv > 1e-2)
+        end
+        @test MLT.layout_code(:cell_constant) == 5
     end
 
     @testset "symmetric positive definite, sizes checked" begin
@@ -86,6 +106,87 @@ ml_stokes(n) = (s = setup_stokes2D(n; comp=false); s[3][1] .= [sin(3i / n) * cos
         end
     end
 
+    @testset "star-patch smoother: SPD, robust in γ with the flux-preserving transfer" begin
+        mk(n, γfact) = (s = setup_stokes2D(n; ηi=1e-3, γfact, comp=false);
+                        s[3][1] .= [sin(3i / n) * cos(2j / n) for i in 1:n, j in 1:n]; s[1:3])
+        flux = ((:face, :cell_constant), (:cell_constant, :face))
+        levels = [(; R=l[1], x=l[2], args=l[3]) for l in (mk(n, 1e2) for n in (32, 16, 8))]
+        for kind in (:bpx, :vcycle)
+            M = MultilevelPreconditioner(residual_stokes2D!, levels; layout=flux, kind, smoother=:star)
+            @test M.smoother === :star && M.work[1].sp isa StarPatches
+            x = map(c -> randn(size(c)), levels[1].x); y = map(c -> randn(size(c)), levels[1].x)
+            Mx, My = map(similar, x), map(similar, x)
+            multilevel_apply!(Mx, M, x); multilevel_apply!(My, M, y)
+            @test MLT.fdot(x, My) ≈ MLT.fdot(Mx, y) rtol = 1e-10
+            @test MLT.fdot(x, Mx) > 0
+        end
+        # DR iterations, V-cycle: from γ/η̄ = 1e2 to 1e4, Jacobi smoothing degrades, star smoothing does not
+        it = Dict((sm, γ) => ml_dr_solve(residual_stokes2D!, n -> mk(n, γ), 32, :vcycle; layout=flux, nmin=8,
+                                          smoother=sm) for sm in (:jacobi, :star), γ in (1e2, 1e4))
+        @test it[(:star, 1e4)] < 1.5 * it[(:star, 1e2)]
+        @test it[(:jacobi, 1e4)] > 2 * it[(:jacobi, 1e2)]
+        @test it[(:star, 1e4)] < it[(:jacobi, 1e4)] / 3
+        @test_throws ArgumentError MultilevelPreconditioner(residual_stokes2D!, levels; layout=flux, smoother=:gauss)
+    end
+
+    @testset "Chebyshev smoothers (Jacobi, star): SPD V-cycle, robust in γ with star and the flux transfer" begin
+        mk(n, γfact) = (s = setup_stokes2D(n; ηi=1e-3, γfact, comp=false);
+                        s[3][1] .= [sin(3i / n) * cos(2j / n) for i in 1:n, j in 1:n]; s[1:3])
+        flux = ((:face, :cell_constant), (:cell_constant, :face))
+        levels = [(; R=l[1], x=l[2], args=l[3]) for l in (mk(n, 1e2) for n in (32, 16, 8))]
+        for sm in (:chebyshev, :chebyshev_star)
+            M = MultilevelPreconditioner(residual_stokes2D!, levels; layout=flux, kind=:vcycle, smoother=sm)
+            x = map(c -> randn(size(c)), levels[1].x); y = map(c -> randn(size(c)), levels[1].x)
+            Mx, My = map(similar, x), map(similar, x)
+            multilevel_apply!(Mx, M, x); multilevel_apply!(My, M, y)
+            @test MLT.fdot(x, My) ≈ MLT.fdot(Mx, y) rtol = 1e-10
+            @test MLT.fdot(x, Mx) > 0
+        end
+        it = Dict((sm, γ) => ml_dr_solve(residual_stokes2D!, n -> mk(n, γ), 32, :vcycle; layout=flux, nmin=8,
+                                          smoother=sm) for sm in (:star, :chebyshev_star), γ in (1e2, 1e4))
+        @test it[(:chebyshev_star, 1e4)] < 1.5 * it[(:chebyshev_star, 1e2)]
+        @test it[(:chebyshev_star, 1e4)] <= 1.1 * it[(:star, 1e4)]
+        @test_throws ArgumentError MultilevelPreconditioner(residual_stokes2D!, levels; layout=flux, kind=:bpx,
+                                                            smoother=:chebyshev_star)    # V-cycle only
+    end
+
+    @testset "3D: flux transfer with star and Chebyshev-star smoothing, robust in γ" begin
+        mk3(n, γfact) = (s = setup_stokes3D(n; ηi=1e-3, γfact);
+                         s[3][1] .= [sin(3i / n) * cos(2j / n) * cos(k / n) for i in 1:n, j in 1:n, k in 1:n]; s[1:3])
+        flux3 = ((:face, :cell_constant, :cell_constant), (:cell_constant, :face, :cell_constant),
+                 (:cell_constant, :cell_constant, :face))
+        levels = [(; R=l[1], x=l[2], args=l[3]) for l in (mk3(n, 1e2) for n in (8, 4))]
+        for sm in (:star, :chebyshev_star)
+            M = MultilevelPreconditioner(residual_stokes3D!, levels; layout=flux3, kind=:vcycle, smoother=sm)
+            @test M.work[1].sp isa StarPatches{:edge,3}
+            x = map(c -> randn(size(c)), levels[1].x); y = map(c -> randn(size(c)), levels[1].x)
+            Mx, My = map(similar, x), map(similar, x)
+            multilevel_apply!(Mx, M, x); multilevel_apply!(My, M, y)
+            @test MLT.fdot(x, My) ≈ MLT.fdot(Mx, y) rtol = 1e-10
+            @test MLT.fdot(x, Mx) > 0
+        end
+        it = Dict((sm, γ) => ml_dr_solve(residual_stokes3D!, n -> mk3(n, γ), 16, :vcycle; layout=flux3, nmin=4,
+                                          smoother=sm) for sm in (:jacobi, :star, :chebyshev_star), γ in (1e2, 1e4))
+        for sm in (:star, :chebyshev_star)
+            @test it[(sm, 1e4)] < 1.5 * it[(sm, 1e2)]
+        end
+        @test it[(:jacobi, 1e4)] > 2 * it[(:jacobi, 1e2)]
+        # 12×12 vertex stars as the smoother (star_center = :vertex): SPD, robust in γ
+        Mv = MultilevelPreconditioner(residual_stokes3D!, levels; layout=flux3, kind=:vcycle, smoother=:chebyshev_star,
+                                      star_center=:vertex)
+        @test Mv.work[1].sp isa StarPatches{:vertex,3} && Mv.work[2].sp isa StarPatches{:vertex,3}
+        x = map(c -> randn(size(c)), levels[1].x); y = map(c -> randn(size(c)), levels[1].x)
+        Mx, My = map(similar, x), map(similar, x)
+        multilevel_apply!(Mx, Mv, x); multilevel_apply!(My, Mv, y)
+        @test MLT.fdot(x, My) ≈ MLT.fdot(Mx, y) rtol = 1e-10
+        @test MLT.fdot(x, Mx) > 0
+        itv = Dict(γ => ml_dr_solve(residual_stokes3D!, n -> mk3(n, γ), 16, :vcycle; layout=flux3, nmin=4,
+                                    smoother=:chebyshev_star, star_center=:vertex) for γ in (1e2, 1e4))
+        @test itv[1e4] < 1.5 * itv[1e2]
+        @test_throws ArgumentError MultilevelPreconditioner(residual_stokes3D!, levels; layout=flux3, kind=:vcycle,
+                                                            smoother=:jacobi, star_center=:vertex)   # star smoothers only
+    end
+
     @testset "masks, λ-based damping refused" begin
         # field 1: 5-point Laplacian on nodes with a fixed frame (masked, 17 -> 9 nodes); field 2: 3-point on interior points (15 -> 7)
         mk(n) = begin
@@ -102,6 +203,30 @@ ml_stokes(n) = (s = setup_stokes2D(n; comp=false); s[3][1] .= [sin(3i / n) * cos
         dr_update!(x, v, R, M, p; mask=m)
         @test x[1][m[1] .== 0] == xb[m[1] .== 0]
         @test_throws ArgumentError update_dr_parameters!(DRParams(; nout=1, s=M.s[]), R, zeros_like(R), v, M, 1)
+        # BPX with masks that are not nested across levels (a fixed coarse entry under free fine ones): still symmetric
+        lv3 = [begin R, x, a, m = mk(n); (; R, x, args=a, mask=m) end for n in (17, 9, 5)]
+        lv3[2].mask[1][4, 5] = 0; lv3[2].mask[1][6, 3] = 0
+        for kind in (:bpx, :vcycle)
+            M3 = MultilevelPreconditioner(residual_two_fields!, lv3; layout=((:node, :node), (:face,)), kind)
+            m1 = lv3[1].mask[1]
+            u = (randn(17, 17) .* m1, randn(15)); w = (randn(17, 17) .* m1, randn(15))
+            Mu, Mw = map(similar, u), map(similar, u)
+            multilevel_apply!(Mu, M3, u); multilevel_apply!(Mw, M3, w)
+            @test MLT.fdot(u, Mw) ≈ MLT.fdot(Mu, w) rtol = 1e-10
+        end
+    end
+
+    @testset "Chebyshev smoothing starts afresh (no state carried between applications)" begin
+        flux = ((:face, :cell_constant), (:cell_constant, :face))
+        levels = [(; R=l[1], x=l[2], args=l[3]) for l in (ml_stokes(n) for n in (16, 8, 4))]
+        for sm in (:chebyshev, :chebyshev_star)
+            M = MultilevelPreconditioner(residual_stokes2D!, levels; layout=flux, kind=:vcycle, smoother=sm)
+            r = map(c -> randn(size(c)), levels[1].R); z1, z2 = map(similar, r), map(similar, r)
+            multilevel_apply!(z1, M, r)
+            foreach(w -> foreach(d -> fill!(d, NaN), w.d), M.work)          # e.g. left by a diverged earlier cycle
+            multilevel_apply!(z2, M, r)
+            @test all(c -> all(isfinite, c), z2) && all(map(==, z1, z2))
+        end
     end
 end
 

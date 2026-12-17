@@ -35,8 +35,9 @@ reset_momentum!
 
 ## Multilevel preconditioners
 
-Bramble-Pasciak-Xu (BPX, additive) and multigrid V-cycle preconditioners from rediscretised coarse levels, matrix-free.
-See the user guide.
+Bramble-Pasciak-Xu (BPX, additive) and multigrid V-cycle preconditioners from rediscretised coarse levels, matrix-free,
+with Jacobi, star-patch or Chebyshev smoothing and linear or flux-preserving transfers (robust in γ/η with the star
+smoother and the flux-preserving transfer). See the user guide.
 
 ```@docs
 MultilevelPreconditioner
