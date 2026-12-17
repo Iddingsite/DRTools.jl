@@ -75,8 +75,10 @@ end
     return nothing
 end
 # component loops on the level tuples: `cforeach` (map-based, see fsai.jl), which does not allocate on heterogeneous tuples
-mlcopy!(a::Tuple, b::Tuple) = (cforeach((x, y) -> (copyto!(x, y); nothing), a, b); a)
-mlzero!(a::Tuple) = (cforeach(x -> (fill!(x, zero(eltype(x))); nothing), a); a)
+# (pointwise launches, not copyto!/fill!: threaded on the CPU, see launch!)
+@inline zero_at!(I, a) = (@inbounds a[I] = zero(eltype(a)); nothing)
+mlcopy!(a::Tuple, b::Tuple) = (cforeach((x, y) -> launch!(restore_at!, x, y), a, b); a)
+mlzero!(a::Tuple) = (cforeach(x -> launch!(zero_at!, x), a); a)
 @inline scale_at!(I, a, s) = (@inbounds a[I] *= s; nothing)
 @inline ml_sweep_at!(I, z, r, t, D, mask, ω) = (@inbounds z[I] = isunknown(mask, I) ? z[I] + ω * (r[I] - t[I]) / D[I] : zero(eltype(z)); nothing)
 @inline ml_scale_at!(I, z, r, D, mask, add) =
@@ -269,9 +271,19 @@ function dr_update!(u, ∂u∂τ, R, M::MultilevelPreconditioner, p::DRParams; m
     return nothing
 end
 function dr_update_ml_field!(u, d, z, m, α, β, s)
-    T = eltype(d); a, b, sg = T(α), T(β), T(s)
-    m === nothing ? (d .= b .* d .- sg .* z) : (d .= ifelse.(iszero.(m), zero(T), b .* d .- sg .* z))
-    u .+= a .* d
+    T = eltype(d)
+    launch!(dr_update_ml_at!, d, u, z, m, T(α), T(β), T(s))
+    return nothing
+end
+"One entry of the multilevel DR update: d = β d - s z, u += α d (d = 0 and u unchanged on fixed entries)."
+@inline function dr_update_ml_at!(I, d, u, z, m, α, β, s)
+    @inbounds if isunknown(m, I)
+        v = β * d[I] - s * z[I]
+        d[I] = v
+        u[I] += α * v
+    else
+        d[I] = zero(eltype(d))
+    end
     return nothing
 end
 const ML_ARDR_ONLY = "λ-based damping needs λmin in the M⁻¹ norm, not available for a multilevel preconditioner: use AR-DR (ardr = true)"

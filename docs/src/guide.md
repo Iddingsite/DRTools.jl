@@ -102,8 +102,10 @@ and their return types are inferred. This holds from Julia 1.11 on. Julia 1.10 (
 a few kB per call, which is negligible next to a solve. The test suite checks both for a single array and for a heterogeneous tuple of
 fields with a mask, in Float64 and Float32. To keep it that way:
 
-- the pointwise operations (colouring, extraction, masks) are plain loops on the CPU and one generic
-  KernelAbstractions kernel on GPUs. A KernelAbstractions launch on the CPU spawns tasks and allocates;
+- the pointwise operations (colouring, extraction, masks, DR updates, multilevel transfers and smoothing) are loops on
+  the CPU and one generic KernelAbstractions kernel on GPUs. With several Julia threads (`julia -t 8`), the CPU loops
+  over arrays of at least 16 384 entries are split across the threads along the last dimension; such a threaded
+  launch allocates its tasks (about 1.6 kB), smaller arrays run serially and allocate nothing;
 - loops over the fields are `map`s over tuples, unrolled at compile time. Indexing a heterogeneous tuple with a
   runtime integer would be type-unstable;
 - the extreme eigenpairs of the Lanczos tridiagonal matrix come from bisection and inverse iteration on preallocated
