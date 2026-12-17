@@ -23,7 +23,7 @@ function dense_patches(A, x, s; mask=nothing)
     return Mi
 end
 flat(t) = vcat(vec.(Array.(t))...)
-"AR-DR iterations to ‖R‖ ≤ tol ‖R₀‖ with the preconditioner P (Jacobi vector or VertexPatches) and λmax."
+"AR-DR iterations to ‖R‖ ≤ tol ‖R₀‖ with the preconditioner P (Jacobi vector or StarPatches) and λmax."
 function ardr_solve!(res!, R, x, args, P, s, λ; mask=nothing, tol=1e-8, itmax=200_000)
     p = DRParams(eltype(R[1]); s, ardr=true, nrestart=5); set_λmax!(p, 1.02λ)
     d, R0 = zeros_like(R), zeros_like(R)
@@ -65,8 +65,9 @@ end
             return nothing
         end
         Rfull = (zeros(size(xfull[1])), zeros(size(xfull[2])))
-        Mf = VertexPatches(Rfull, xfull)
-        @test (Mf.sx, Mf.sy) == (0, 0) && (l.M.sx, l.M.sy) == (1, 1)
+        Mf = StarPatches(Rfull, xfull)
+        @test Mf.sh == (0, 0) && l.M.sh == (1, 1)
+        @test l.M isa StarPatches{:vertex,2} && DynamicRelaxationTools.center(Mf) === :vertex
         patch_preconditioner!(Mf, res_full!, Rfull, xfull, argsf...; mask=mfull, base=:zero)
         rf = map(c -> rand(size(c)...), Rfull); zf = zeros_like(rf)
         patch_solve!(zf, Mf, rf; mask=mfull)
@@ -152,10 +153,20 @@ end
         u = map(copy, x); d = map(c -> ones(size(c)), x)
         dr_update!(u, d, r, l.M, p; mask=m)
         @test d[1][3, 4] == 0 && u[1][3, 4] == x[1][3, 4] && d[2][5, 2] == 0
-        @test_throws ArgumentError VertexPatches(R[1], x[1])                                   # one field
-        @test_throws ArgumentError VertexPatches((zeros(5, 4), zeros(5, 3)), (zeros(5, 4), zeros(5, 3)))   # not staggered
+        # positive diagonal but indefinite blocks (strong Vx-Vx couplings across a vertex): an error, not a silent blow-up
+        c = 3 * maximum(abs, diagonal_preconditioner(residual_stokes2D!, R, x, args...; base=:zero).D[1])
+        function res_indef!(Rr, X, a...)
+            residual_stokes2D!(Rr, X, a...)
+            Rr[1][:, 1:end-1] .-= c .* X[1][:, 2:end]; Rr[1][:, 2:end] .-= c .* X[1][:, 1:end-1]
+            return nothing
+        end
+        @test_throws ArgumentError patch_preconditioner(res_indef!, R, x, args...; base=:zero)
+        @test_throws ArgumentError StarPatches(R, x; center=:cell)                             # unknown centre
+        @test_throws ArgumentError StarPatches{:edge}(R, x)                                    # edges: 3D only
+        @test_throws ArgumentError StarPatches(R[1], x[1])                                     # one field
+        @test_throws ArgumentError StarPatches((zeros(5, 4), zeros(5, 3)), (zeros(5, 4), zeros(5, 3)))   # not staggered
         @test_throws DimensionMismatch dr_update!(u, (zeros(3, 3), d[2]), r, l.M, p)
-        @test_throws ArgumentError λmax_lanczos(residual_stokes2D!, R, x, args...; M=VertexPatches(R, x), k=5)
+        @test_throws ArgumentError λmax_lanczos(residual_stokes2D!, R, x, args...; M=StarPatches(R, x), k=5)
     end
 
     @testset "GPU code path (JLArrays), $Tf" for Tf in (Float32, Float64)
@@ -174,7 +185,8 @@ end
             p = DRParams(Tf; s=l.s); set_λmax!(p, 4.0)
             d = zeros_like(r); dr_update!(xd, d, r, l.M, p)
             λ = λmax_lanczos(residual_stokes2D!, Rd, xd, ad...; M=l.M, k=30, base=:zero).λmax
-            (; B=map(Array, l.M.B), z=map(Array, z), d=map(Array, d), λ, isgpu=l.M.B[1] isa JLArray)
+            (; B=[Array(DynamicRelaxationTools.bslot(l.M.B, s)) for s in 1:10], z=map(Array, z), d=map(Array, d), λ,
+               isgpu=l.M.B.a isa JLArray)
         end
         cpu, gpu = res
         @test gpu.isgpu
@@ -186,7 +198,7 @@ end
 
     @testset "no allocation, type stability" begin
         R, x, args, _ = setup_stokes2D(12; ηi=1e-3)
-        M = VertexPatches(R, x)
+        M = StarPatches(R, x)
         pp(M, R, x) = patch_preconditioner!(M, residual_stokes2D!, R, x, args...; base=:zero)
         pp(M, R, x)
         @test allocs(pp, M, R, x) <= ALLOC_LIMIT

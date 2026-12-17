@@ -118,7 +118,7 @@ symmetric positive definite for any SPD level diagonals, and the symmetric V-cyc
 symmetric positive definite since `R ∝ Pᵀ` and the smoother is symmetric. λmax of `M A` comes from Lanczos in the
 A-inner product, in which `M A` is self-adjoint: one application of A and one of M per step, and no `M⁻¹`.
 
-## Vertex patches
+## Vertex and edge patches
 
 For a momentum operator with a grad-div term, `A v = -∇·(2η ε̇'(v)) - ∇(γ ∇·v)`, the divergence-free fields are
 near-null modes where `γ ≫ η`: their Rayleigh quotient scales with `η`, the others with `γ`. A preconditioner is robust
@@ -142,10 +142,13 @@ entries: two Vx two cells apart along x are never in one patch, and a Vy row cou
 only. For each colour the kernel runs on the two strided sets of vertices that hold a perturbed member. Off-diagonal
 entries are the mean of `A_kl` and `A_lk`.
 
-**Factorisation.** Each block, scaled to a unit diagonal, is factored as `L D Lᵀ` with the pivots clamped below at
-`τ = 16 eps` (a modified Cholesky factorisation), and inverted as `L⁻ᵀ D'⁻¹ L⁻¹`: the exact inverse when every pivot is
-at least `τ`, positive definite always. The relative eigenvalue of a block's divergence-free direction is about `η/γ`;
-below the precision, rounding alone would make the block indefinite, and the clamp bounds its amplification instead.
+**Factorisation.** Each block, scaled to a unit diagonal, is factored as `L D Lᵀ` (a modified Cholesky
+factorisation) and inverted as `L⁻ᵀ D'⁻¹ L⁻¹`: the exact inverse when every pivot is at least `τ = 16 eps`. The
+relative eigenvalue of a block's divergence-free direction is about `η/γ`; below the precision, rounding alone gives
+its pivot either sign. A pivot in `[-√eps, τ)` is set to `τ` and its direction decoupled from the later ones (its
+column of `L` set to zero): without this, the large factors that follow a tiny pivot compound through the remaining
+pivots (inverses up to 1e218, or Inf in Float32, for 12×12 blocks). A pivot below `-√eps` means the block is not
+positive definite: the factorisation returns NaN and the construction stops with an `ArgumentError`.
 
 **Application.** `z = M⁻¹ r` at a velocity is the sum of its rows of the inverse blocks of its two vertices, applied to
 the vertices' residuals: one kernel per field on GPUs, no write conflicts. On the CPU, each vertex is solved once and
@@ -160,6 +163,25 @@ cancel it in Float32. λmin (λ-based damping): the Rayleigh quotient of `M⁻¹
     λmin ≈ (R - R0)ᵀ M⁻¹ (R - R0) / (α |∂u∂τᵀ(R - R0)|),
 
 one application of `M⁻¹`.
+
+**3D: edge patches.** In 3D the discrete divergence-free fields are the curls of a vector potential `ψ` on the grid
+edges (`∇·∇× = 0` holds exactly on the staggered grid), and the curl of `ψ_z = 1` on one z-edge is non-zero on the four
+faces that share it: Vx on the x-faces above and below the edge, Vy on the y-faces left and right of it, circulating in
+the plane normal to the edge. Every discrete divergence-free field is a sum of these, so additive Schwarz on the edge
+sets satisfies the same kernel decomposition as the 2D vertex patches:
+
+    M⁻¹ = Σ_e P_eᵀ (P_e A P_eᵀ)⁻¹ P_e,
+
+over the edges along x, y and z (three families: (Vy, Vz), (Vx, Vz), (Vx, Vy)). An edge patch is a 2D vertex patch of
+the plane normal to the edge, so probing (period 2 along a field's direction and 3 across, now in three directions),
+factorisation and application carry over; each velocity sums the rows of the four edges it belongs to (two per
+family it is in). The patches overlap more than in 2D and λmax(M⁻¹A) ≈ 12. The vertex stars of Arnold et al. (2000)
+in 3D (`center = :vertex`) are the 12 faces around a grid vertex: they contain the six edge circulations at the
+vertex and are also robust. The same probing applies (the members of a star and the rows they couple to are within
+one cell of the vertex); each 12×12 block is factored by the same clamped-pivot `L D Lᵀ`, written for any block size,
+which keeps uncoupled (missing) members uncoupled with exact zeros. The application has two passes on every backend:
+one thread per vertex multiplies its inverse block by its 12 residuals, then each velocity sums its slots of its four
+vertices. λmax(M⁻¹A) ≈ 8–10.
 
 ## Initial guesses from past solutions
 

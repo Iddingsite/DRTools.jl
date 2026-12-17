@@ -354,7 +354,13 @@ end
   Powell-Hestenes penalty relative to the viscosity it grows like √(γ/η). On coarse levels too small for the
   coefficient structure (thin layers), the V-cycle can lose its advantage.
 
-## Vertex patches
+## Star patches (vertex and edge)
+
+[`StarPatches`](@ref) groups the patch preconditioners of staggered velocity fields. A patch is the star of a mesh
+entity, its `center`: the velocities on the faces that touch it. In 2D the centre is a grid vertex (`:vertex`, two Vx
+and two Vy); in 3D a grid edge (`:edge`, four face velocities, the default). `StarPatches(R, x; center)` and
+`patch_preconditioner(…; center)` select it; in 3D the vertex stars (`:vertex`, twelve face velocities) are the
+alternative (see below).
 
 On a 2D staggered grid, [`patch_preconditioner!`](@ref) solves exactly, for each grid vertex, the 4×4 block of the two
 Vx and two Vy around it, and adds the corrections of the overlapping patches (additive Schwarz):
@@ -367,7 +373,7 @@ with patches of one unknown. The blocks are probed from the residual and inverte
 fused with the DR update:
 
 ```julia
-M  = VertexPatches(R, x)                                   # once; x = (Vx, Vy)
+M  = StarPatches(R, x)                                     # once; x = (Vx, Vy): center = :vertex
 l  = patch_preconditioner!(M, residual!, R, x, args...; mask)
 lw = LanczosWorkspace(R, x; k=20)
 dr = DRParams(; s=l.s, ardr=true)                          # or λ-based damping
@@ -389,24 +395,62 @@ end
 - **Layout.** `x = (Vx, Vy)`, one-based: `Vx` of size `(ncx ± 1) × ncy`, `Vy` of size `ncx × (ncy ± 1)` (interior
   nodes only, or all nodes with the boundary ones fixed by the mask). Members of a vertex outside the arrays or fixed
   by the mask are identity rows of its block.
-- **Requirements.** A symmetric positive definite operator and stencils of half-width 1 (each field on itself and on
-  the other). The probing uses colours of period 2 along each field's own direction and 3 across (6 per field, 12
-  residual evaluations plus 2 in 2D). A non-positive diagonal entry is an `ArgumentError`.
+- **Requirements.** A symmetric positive definite operator whose rows couple only to unknowns within one grid
+  spacing in each direction (each field on itself and on the other). Couplings reaching further (e.g. a Newton
+  Jacobian whose effective viscosity interpolates strain rates between centres and vertices) are not detected and
+  contaminate the probed blocks; the same holds in 3D. The probing uses colours of period 2 along each field's own
+  direction and 3 across (6 per field, 12 residual evaluations plus 2 in 2D). A block that is not positive definite
+  (a non-positive diagonal entry, or a clearly negative pivot) is an `ArgumentError`.
 - **Precision.** Each block is inverted after scaling to a unit diagonal, by a Cholesky factorisation whose pivots are
-  clamped at `16 eps`: exact when the block is resolved at the working precision, and positive definite always. In
-  Float32 the divergence-free direction of a block in a very weak inclusion (relative eigenvalue `η/γ`, e.g. 1e-11) is
-  below the precision; its amplification is then bounded, and that mode converges only as far as Float32 resolves it.
+  clamped at `16 eps`: exact when the block is resolved at the working precision. In Float32 the divergence-free
+  direction of a block in a very weak inclusion (relative eigenvalue `η/γ`, e.g. 1e-11) is below the precision; its
+  pivot is then set to `16 eps` and the direction decoupled from the others, which keeps the inverse finite and of
+  the order of `1/(16 eps)`, and that mode converges only as far as Float32 resolves it. A pivot below `-√eps` means
+  the block is not positive definite (e.g. a Newton Jacobian): an `ArgumentError`, checked on every stored entry.
 - **λmax and λmin.** λmax of `M⁻¹A` is about 4 (each unknown in two patches), as for Jacobi; estimate it with
   [`λmax_lanczos!`](@ref) and the keyword `M` (Lanczos on `A M⁻¹` in the `M⁻¹` inner product). Its Ritz vector `u` is in
   the space of the residuals; pass it as `v0` for warm restarts. λmin (λ-based damping) comes from a Rayleigh quotient
   that needs one application of `M⁻¹` every `nout` iterations. AR-DR needs neither.
-- **Cost.** About twice the Jacobi update, so 1.15–1.2 times the time of a Jacobi iteration once the residual is
+- **Cost.** About three times the Jacobi update (2D test problem: 0.60 against 0.20 ms on the CPU at 512², 0.17
+  against 0.06 ms on Metal at 1024²), so 1.1–1.3 times the time of a Jacobi iteration once the residual is
   counted (GPU: one kernel per field, each unknown solving its rows of its two vertices; CPU: each vertex solved once,
   then gathered, in vectorised loops). The refresh (probing and factorisation) costs about 18 residual evaluations.
 - **When it helps.** Wherever the grad-div term dominates somewhere: weak inclusions, large penalties, nearly
   incompressible or low-porosity materials. In the visco-elasto-plastic shear bands (one and ten weak inclusions), it
   took 27–43 % fewer iterations than Jacobi and was 1.15–1.9 times faster (see Validation). Where `γ ≲ η` everywhere it
   behaves like a slightly better Jacobi.
+
+### 3D: edge patches
+
+On a 3D staggered grid the velocities sit on the cell faces, and the smallest divergence-free field is the
+circulation of the four face velocities around a grid **edge** (the curl of a vector potential that is 1 on that edge;
+the shear stresses live on the edges too). [`StarPatches`](@ref) with `center = :edge` solves exactly the 4×4 block of each edge: two Vx and
+two Vy around a z-edge, two Vx and two Vz around a y-edge, two Vy and two Vz around an x-edge. Each 3D edge patch is a
+2D vertex patch of the plane normal to the edge. The calls are the same, with `x = (Vx, Vy, Vz)`;
+`:edge` is the default for three fields:
+
+```julia
+M  = StarPatches(R, x)                                     # once; x = (Vx, Vy, Vz): center = :edge
+l  = patch_preconditioner!(M, residual!, R, x, args...; mask)
+lw = LanczosWorkspace(R, x; k=30)
+set_λmax!(dr, λmax_lanczos!(lw, residual!, R, x, args...; mask, M, k=30).λmax)
+```
+
+- **Layout.** `Vx` of size `(ncx ± 1) × ncy × ncz`, `Vy` of size `ncx × (ncy ± 1) × ncz`, `Vz` of size
+  `ncx × ncy × (ncz ± 1)`, one-based; members outside the arrays or fixed by the mask are identity rows, as in 2D.
+- **Probing.** Period 2 along each field's own direction and 3 across: 18 colours per field, 54 residual
+  evaluations plus 2 per refresh.
+- **λmax.** Each velocity is in four patches (two edges in each of two families), so λmax of `M⁻¹A` is larger than in
+  2D, about 12. The top of the spectrum is more clustered: use `k ≈ 30` for a cold Lanczos estimate before warm
+  restarts with `k = 5` (with `k = 20` the warm `:sharp` bound can be 1 % low).
+- **Storage.** 30 numbers per cell (three families of 10 block entries), plus 12 edge-sized work arrays on the CPU
+  (empty on GPUs) and 15 velocity-sized work arrays (state, base point, residual and two scratch copies).
+- **Edges or vertices.** `center = :vertex` in 3D gives the 3D vertex stars: the 12 faces touching a grid vertex
+  (4 Vx, 4 Vy, 4 Vz), a 12×12 block. A vertex star contains the six edge circulations at its vertex, so it is
+  γ-robust too, and solves them together: fewer iterations than edge stars, at about three times the storage
+  (78 numbers per vertex, plus 12 vertex-sized work arrays on every backend) and work per iteration. λmax of `M⁻¹A`
+  is about 8–10. Probing costs the same (54 + 2 residual evaluations); the factorisation (12×12 per vertex) is
+  heavier, and on a GPU the first build includes a long compilation.
 
 ## Initial guesses in time loops
 
