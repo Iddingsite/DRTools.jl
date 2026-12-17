@@ -322,6 +322,58 @@ inclusions for both preconditioners; in Float64 it does not. The band
 patterns of the two solvers agree; inside the weak inclusions they differ, where at ϵ = 1e-5 neither has converged the
 divergence-free modes and Jacobi stays near its initial guess.
 
+## Star patches in 3D (edge and vertex)
+
+`test/test_patches3d.jl` (edge stars) and `test/test_patches_vertex3d.jl` (vertex stars), on a 3D Stokes test problem
+(free slip, spherical inclusion, penalty γ):
+
+- The solve and the DR update equal a dense additive Schwarz over the edge sets (4 faces) or the vertex stars (12
+  faces), built from the dense Jacobian with its own indexing (doubled grid coordinates), to round-off, for both
+  layouts, with masks, and (vertex stars) on a grid one cell wide.
+- `λmax_lanczos!(…; M)` matches the largest eigenvalue of `M⁻¹A` (≈ 11.7 for edge stars, ≈ 8 for vertex stars on
+  6³); a warm restart (k = 5, `:sharp`) from a cold run with k = 30 does not underestimate it. The λmin Rayleigh
+  quotient of an eigenvector returns its eigenvalue.
+- A void inclusion (η = 1e-6, γ/η ≈ 3e7, 10³), against a direct solve: both converge everywhere (error below 1e-6),
+  Jacobi does not converge inside the inclusion (at least 100 times worse); vertex stars take fewer iterations than
+  edge stars.
+- JLArrays against the CPU in Float32 and Float64; no allocation and type stability.
+
+γ sweep, 32³, inclusion of radius 0.2 in η = 1, pure shear, AR-DR (restart test every iteration), λmax by Lanczos
+(k = 40). DR iterations, Jacobi / edge stars / vertex stars, for one penalised momentum solve (P = 0, residual 1e-8),
+and for the incompressible Powell-Hestenes solve (`:balanced`, σ = 0.3, tolerance 1e-8; PH passes in parentheses):
+
+| γ/η̄ | inclusion η | linear | Powell-Hestenes |
+|---|---|---|---|
+| 2.5 | 1e2 | 430 / 300 / 240 | 1 360 (96) / 1 250 (96) / 1 090 (95) |
+| 60 | 1e2 | 1 410 / 1 020 / 460 | 1 710 (12) / 900 (11) / 680 (13) |
+| 1e3 | 1e2 | 5 550 / 1 210 / 680 | 4 230 (9) / 1 480 (11) / 890 (10) |
+| 1e5 | 1e2 | 16 070 / 560 / 320 | 22 580 (6) / 790 (6) / 590 (5) |
+| 2.5 | 1e-3 | 850 / 240 / 210 | 1 200 (15) / 450 (16) / 350 (16) |
+| 60 | 1e-3 | 2 710 / 520 / 410 | 3 340 (11) / 680 (9) / 520 (8) |
+| 1e3 | 1e-3 | 3 550 / 1 120 / 720 | 7 640 (8) / 1 260 (6) / 830 (6) |
+| 1e5 | 1e-3 | 9 220 / 650 / 370 | 14 010 (4) / 770 (4) / 540 (4) |
+
+Jacobi's iteration count grows with γ; with star patches it stays nearly constant over five decades of γ (240–1 500
+for edge stars, 210–1 090 for vertex stars).
+
+Wall time of the same linear solve (setup excluded: probing, factorisation and Lanczos take 0.05–0.25 s), Jacobi /
+edge stars / vertex stars, in seconds. Metal: Apple GPU, Float32, 64³, residual 1e-6. CPU: one thread, Float64, 32³,
+residual 1e-8:
+
+| γ/η̄ | inclusion η | Metal, 64³ | CPU, 32³ |
+|---|---|---|---|
+| 60 | 1e2 | 1.65 / 1.20 / 1.07 | 0.51 / 0.54 / 0.48 |
+| 1e3 | 1e2 | 4.15 / 1.98 / 1.83 | 1.99 / 0.64 / 0.71 |
+| 60 | 1e-3 | 0.90 / 0.76 / 0.72 | 0.97 / 0.27 / 0.43 |
+| 1e3 | 1e-3 | 2.00 / 1.52 / 1.31 | 1.27 / 0.59 / 0.75 |
+| time per iteration | | 1.0–1.1 / 1.2–1.3 / 1.4–1.6 ms | 0.36 / 0.53 / 1.05 ms |
+
+On Metal the vertex stars are the fastest in these cases; on the CPU the edge stars, except where Jacobi is weakest
+relative to them (strong inclusion, moderate γ). Metal timings vary by up to a factor 2 between runs (a disturbed
+run was discarded); the iteration counts are reproducible. The blocks of each workspace are stored in one array
+(slot first on the CPU, last on GPUs): with one array per block entry, the vertex-star update was 9–10 times slower on
+both backends, the edge-star update 1.6–1.9 times, and the 2D vertex-patch update 1.5 (CPU) to 2.9 (Metal) times.
+
 ## GPU code paths
 
 `test/test_gpu_jlarrays.jl` runs the GPU code paths with [JLArrays](https://github.com/JuliaGPU/GPUArrays.jl), the

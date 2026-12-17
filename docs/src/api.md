@@ -45,15 +45,17 @@ multilevel_apply!
 λmax_multilevel!
 ```
 
-## Vertex patches
+## Star patches
 
-Additive Schwarz on overlapping vertex patches of 2D staggered velocity fields (the two Vx and two Vy around each grid
-vertex), robust where a grad-div term dominates the viscosity. It is passed to [`dr_update!`](@ref),
+Additive Schwarz on overlapping star patches of staggered velocity fields ([`StarPatches`](@ref)), robust where a
+grad-div term dominates the viscosity: in 2D the two Vx and two Vy around each grid vertex (`center = :vertex`); in 3D
+the four face velocities around each grid edge (`center = :edge`, default) or the twelve around each grid vertex
+(`center = :vertex`). It is passed to [`dr_update!`](@ref),
 [`update_dr_parameters!`](@ref) and [`λmax_lanczos!`](@ref) (keyword `M`) in place of the Jacobi preconditioner (the
 diagonal from [`diagonal_preconditioner`](@ref)). See the user guide.
 
 ```@docs
-VertexPatches
+StarPatches
 patch_preconditioner
 patch_preconditioner!
 patch_solve!
